@@ -371,7 +371,7 @@ export function getAnalyticsData(
   const validStockLogs = stockInLogs.filter(log => {
     const d = parseDateFlexible(log.createdAt)
     if (!d) return true
-    return d >= startDate && d <= now
+    return d >= startDate && d <= endDate
   })
 
   if (validStockLogs.length > 0) {

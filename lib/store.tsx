@@ -27,6 +27,7 @@ import {
   type StockInLog,
   type StockOutLog,
   formatRupiah,
+  generatePartSKU,
 } from "@/lib/data"
 import { playCashInSound } from "@/lib/sound"
 
@@ -58,6 +59,20 @@ export interface PartInput {
   minStock: number
   price: number
   buyPrice?: number
+  unit?: string
+}
+
+export interface ExpenseInput {
+  name: string
+  category: string
+  qty: number
+  unit?: string
+  unitCost: number
+  totalCost?: number
+  date?: string // YYYY-MM-DD
+  notes?: string
+  partId?: string
+  addToInventory?: boolean
 }
 
 export interface ServiceRateInput {
@@ -140,7 +155,11 @@ interface WorkshopContextValue {
   addPart: (input: PartInput) => void
   updatePart: (id: string, input: PartInput) => void
   deletePart: (id: string) => void
-  stockIn: (id: string, qty: number, unitCost?: number) => void
+  stockIn: (id: string, qty: number, unitCost?: number, unit?: string, notes?: string, date?: string) => void
+  recordExpense: (input: ExpenseInput) => Promise<void>
+  updateStockInLog: (logId: string, updates: Partial<StockInLog>) => Promise<void>
+  deleteStockInLog: (logId: string) => Promise<void>
+  deleteStockOutLog: (outLogId: string) => Promise<void>
   stockInLogs: StockInLog[]
   stockOut: (id: string, qty: number, reason?: string) => void
   stockOutLogs: StockOutLog[]
@@ -901,6 +920,7 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
       minStock: input.minStock,
       price: input.price,
       buyPrice: input.buyPrice || 0,
+      unit: input.unit,
       usedInOrders: [],
     }
     setParts((prev) => [newPart, ...prev])
@@ -916,6 +936,7 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
           qty: input.stock,
           unitCost: cost,
           totalCost: input.stock * cost,
+          unit: input.unit,
           createdAt: new Date().toISOString(),
         }
         return [newLog, ...prev]
@@ -952,21 +973,31 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const stockIn = useCallback(
-    (id: string, qty: number, unitCost?: number) => {
+    (id: string, qty: number, unitCost?: number, unit?: string, notes?: string, date?: string) => {
       const cost = unitCost ?? 0
+      const logDate = date ? new Date(date).toISOString() : new Date().toISOString()
       setParts((prev) => {
         const part = prev.find((p) => p.id === id)
         if (part) {
           addNotification({
             type: "push",
             title: "Restok Suku Cadang & Bahan",
-            body: `Penambahan stok ${part.name} sebanyak +${qty} unit berhasil dicatat.`,
+            body: `Penambahan stok ${part.name} sebanyak +${qty} ${unit || part.unit || 'unit'} berhasil dicatat.`,
             channel: "Gudang Suku Cadang",
             status: "terkirim",
             linkTab: "stok",
           })
         }
-        return prev.map((p) => (p.id === id ? { ...p, stock: p.stock + qty, buyPrice: unitCost !== undefined ? unitCost : p.buyPrice } : p))
+        return prev.map((p) =>
+          p.id === id
+            ? {
+                ...p,
+                stock: p.stock + qty,
+                buyPrice: unitCost !== undefined ? unitCost : p.buyPrice,
+                unit: unit || p.unit,
+              }
+            : p
+        )
       })
 
       if (qty > 0) {
@@ -980,7 +1011,9 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
             qty,
             unitCost: cost,
             totalCost: qty * cost,
-            createdAt: new Date().toISOString(),
+            unit: unit || found?.unit,
+            notes: notes,
+            createdAt: logDate,
           }
           return [newLog, ...prev]
         })
@@ -989,11 +1022,148 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
       fetch('/api/inventory', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'stock-in', id, qty, unitCost: cost }),
+        body: JSON.stringify({ action: 'stock-in', id, qty, unitCost: cost, unit, notes, date: logDate }),
       }).catch((e) => console.error('Failed to sync stockIn to DB', e))
     },
     [addNotification, parts]
   )
+
+  const recordExpense = useCallback(
+    async (input: ExpenseInput) => {
+      const logId = `sil-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+      const targetDate = input.date ? new Date(input.date).toISOString() : new Date().toISOString()
+      const totalCost = input.totalCost !== undefined ? input.totalCost : input.qty * input.unitCost
+      const cleanName = input.name.trim()
+      const cleanCategory = input.category.trim() || "Operasional"
+
+      let targetPartId = input.partId
+      const existingPart = targetPartId
+        ? parts.find((p) => p.id === targetPartId)
+        : parts.find((p) => p.name.toLowerCase() === cleanName.toLowerCase())
+
+      if (existingPart) {
+        targetPartId = existingPart.id
+        if (input.addToInventory !== false) {
+          setParts((prev) =>
+            prev.map((p) =>
+              p.id === existingPart.id
+                ? {
+                    ...p,
+                    stock: p.stock + input.qty,
+                    buyPrice: input.unitCost > 0 ? input.unitCost : p.buyPrice,
+                    unit: input.unit || p.unit,
+                  }
+                : p
+            )
+          )
+        }
+      } else if (input.addToInventory !== false) {
+        targetPartId = `p-${Date.now()}`
+        const newPart: Part = {
+          id: targetPartId,
+          name: cleanName,
+          sku: generatePartSKU(cleanName, cleanCategory, parts),
+          category: cleanCategory,
+          stock: input.qty,
+          minStock: 1,
+          price: 0,
+          buyPrice: input.unitCost,
+          unit: input.unit,
+          usedInOrders: [],
+        }
+        setParts((prev) => [newPart, ...prev])
+      } else {
+        targetPartId = targetPartId || `exp-${Date.now()}`
+      }
+
+      const newLog: StockInLog = {
+        id: logId,
+        partId: targetPartId || `exp-${Date.now()}`,
+        partName: cleanName,
+        category: cleanCategory,
+        qty: input.qty,
+        unitCost: input.unitCost,
+        totalCost: totalCost,
+        unit: input.unit,
+        notes: input.notes,
+        createdAt: targetDate,
+      }
+
+      setStockInLogs((prev) => [newLog, ...prev])
+
+      addNotification({
+        type: "push",
+        title: "Pengeluaran Belanja Dicatat",
+        body: `Belanja ${cleanName} (${input.qty} ${input.unit || 'unit'}) sebesar ${formatRupiah(totalCost)} dicatat ke pengeluaran.`,
+        channel: "Belanja & Inventaris",
+        status: "terkirim",
+        linkTab: "stok",
+      })
+
+      try {
+        await fetch('/api/inventory', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'record-expense',
+            name: cleanName,
+            category: cleanCategory,
+            qty: input.qty,
+            unit: input.unit,
+            unitCost: input.unitCost,
+            totalCost: totalCost,
+            date: targetDate,
+            notes: input.notes,
+            addToInventory: input.addToInventory !== false,
+            partId: targetPartId,
+          }),
+        })
+      } catch (err) {
+        console.error('Failed to sync recorded expense to DB', err)
+      }
+    },
+    [parts, addNotification]
+  )
+
+  const updateStockInLog = useCallback(
+    async (logId: string, updates: Partial<StockInLog>) => {
+      setStockInLogs((prev) =>
+        prev.map((log) => (log.id === logId ? { ...log, ...updates } : log))
+      )
+      try {
+        await fetch('/api/inventory', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            type: 'stock-in-log',
+            logId,
+            ...updates,
+          }),
+        })
+      } catch (err) {
+        console.error('Failed to update stock in log in DB:', err)
+      }
+    },
+    []
+  )
+
+  const deleteStockInLog = useCallback(async (logId: string) => {
+    setStockInLogs((prev) => prev.filter((l) => l.id !== logId))
+    try {
+      await fetch(`/api/inventory?logId=${logId}`, { method: 'DELETE' })
+    } catch (err) {
+      console.error('Failed to delete stock in log:', err)
+    }
+  }, [])
+
+  const deleteStockOutLog = useCallback(async (outLogId: string) => {
+    setStockOutLogs((prev) => prev.filter((l) => l.id !== outLogId))
+    try {
+      await fetch(`/api/inventory?outLogId=${outLogId}`, { method: 'DELETE' })
+    } catch (err) {
+      console.error('Failed to delete stock out log:', err)
+    }
+  }, [])
 
   const stockOut = useCallback(
     (id: string, qty: number, reason?: string) => {
@@ -1360,6 +1530,10 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
       updatePart,
       deletePart,
       stockIn,
+      recordExpense,
+      updateStockInLog,
+      deleteStockInLog,
+      deleteStockOutLog,
       stockInLogs,
       stockOut,
       stockOutLogs,
@@ -1418,6 +1592,10 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
       updatePart,
       deletePart,
       stockIn,
+      recordExpense,
+      updateStockInLog,
+      deleteStockInLog,
+      deleteStockOutLog,
       stockInLogs,
       stockOut,
       stockOutLogs,

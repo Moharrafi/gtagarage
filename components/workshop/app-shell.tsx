@@ -87,7 +87,7 @@ const NotificationsPanel = dynamic(
 const titles: Record<TabKey, { title: string; subtitle: string }> = {
   beranda: { title: "GTA GARAGE", subtitle: "Sistem Operasional & Kasir Bengkel" },
   pekerjaan: { title: "Pekerjaan", subtitle: "Order servis & perbaikan kendaraan" },
-  stok: { title: "Stok Suku Cadang", subtitle: "Inventaris & riwayat pakai sparepart" },
+  stok: { title: "Belanja & Pengeluaran", subtitle: "Catat belanja hari ini & rekap pengeluaran bulanan" },
   invoice: { title: "Invoice & Pembayaran", subtitle: "Tagihan, QRIS Midtrans & transaksi" },
   analitik: { title: "Analitik & Laporan", subtitle: "Performa pendapatan & keuangan bengkel" },
 }
@@ -95,7 +95,7 @@ const titles: Record<TabKey, { title: string; subtitle: string }> = {
 const navItems: { key: TabKey; label: string; icon: typeof Home }[] = [
   { key: "beranda", label: "Beranda", icon: Home },
   { key: "pekerjaan", label: "Pekerjaan", icon: Wrench },
-  { key: "stok", label: "Stok Suku Cadang", icon: Package },
+  { key: "stok", label: "Belanja", icon: Package },
   { key: "invoice", label: "Invoice & Kasir", icon: ReceiptText },
   { key: "analitik", label: "Analitik & Laporan", icon: BarChart3 },
 ]

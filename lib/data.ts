@@ -70,6 +70,7 @@ export interface Part {
   minStock: number
   price: number // harga jual
   buyPrice?: number // harga beli / modal kulakan
+  unit?: string // satuan barang: kg, sak, pcs, roll, liter, dll.
   usedInOrders: string[] // work order codes that consumed this part
 }
 
@@ -81,6 +82,8 @@ export interface StockInLog {
   qty: number
   unitCost: number
   totalCost: number
+  unit?: string
+  notes?: string
   createdAt: string
 }
 
@@ -249,20 +252,37 @@ export const workshopCategoryPillars: WorkshopCategoryPillar[] = [
     ],
   },
   {
-    id: "kustom",
-    name: "Kustom & Modifikasi",
-    shortLabel: "Kustom / Modif",
+    id: "powder",
+    name: "Powder Coating & Kustom",
+    shortLabel: "Powder & Kustom",
     badgeColor: "bg-purple-500/10 text-purple-600 border-purple-200 dark:border-purple-900/50 dark:bg-purple-950/40 dark:text-purple-400",
-    description: "Bahan modifikasi, painting powder coating, bracket & finishing",
+    description: "Bahan powder coating, bubuk, cat, primer, modifikasi & finishing",
     categories: [
-      "Kustom & Modifikasi",
       "Powder Coating",
+      "Bubuk Powder Coating",
       "Cat & Epoxy Primer",
+      "Kustom & Modifikasi",
       "Plat & Bracket Kustom",
       "Knalpot & Header Kustom",
       "Baut Probolt & Detailing",
       "Finishing & Poles",
       "Aksesoris Kustom",
+    ],
+  },
+  {
+    id: "operasional",
+    name: "Operasional & Bahan Habis Pakai",
+    shortLabel: "Operasional",
+    badgeColor: "bg-slate-500/10 text-slate-700 border-slate-200 dark:border-slate-800 dark:bg-slate-900/50 dark:text-slate-300",
+    description: "Perlengkapan operasional, lakban, majun lap, sarung tangan, sitrun & kaca",
+    categories: [
+      "Operasional",
+      "Lakban & Masking",
+      "Majun Lap",
+      "Sarung Tangan & APD",
+      "Kaca Sandblasting",
+      "Sitrun & Asam Pembersih",
+      "Thinner & Pembersih",
     ],
   },
 ]

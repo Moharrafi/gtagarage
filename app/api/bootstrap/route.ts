@@ -65,6 +65,7 @@ function formatPart(row: any): Part {
     minStock: Number(row.min_stock) || 0,
     price: Number(row.price) || 0,
     buyPrice: Number(row.buy_price) || 0,
+    unit: row.unit || undefined,
     usedInOrders: typeof row.used_in_orders === 'string' ? JSON.parse(row.used_in_orders) : (row.used_in_orders || []),
   }
 }
@@ -206,6 +207,8 @@ export async function GET() {
             qty: Number(row.qty) || 0,
             unitCost: Number(row.unit_cost) || 0,
             totalCost: Number(row.total_cost) || 0,
+            unit: row.unit || undefined,
+            notes: row.notes || undefined,
             createdAt: row.created_at ? new Date(row.created_at).toISOString() : new Date().toISOString(),
           })),
           stockOutLogs: stockOutRes.rows.map((row: any) => ({
