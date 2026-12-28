@@ -27,9 +27,11 @@ export function getPool(): pg.Pool {
       ssl: {
         rejectUnauthorized: false,
       },
-      max: 2, // Conservative limit to avoid exhausting Aiven connection slots
-      idleTimeoutMillis: 2000,
-      connectionTimeoutMillis: 5000,
+      max: 5, // Conservative limit safe for Aiven while preventing pool starvation
+      idleTimeoutMillis: 30000, // Keep warm connections to avoid repeated remote TLS handshakes
+      connectionTimeoutMillis: 15000, // Allow enough time for remote Aiven TLS handshake
+      keepAlive: true,
+      keepAliveInitialDelayMillis: 10000,
     })
 
     globalForPg._pgPool.on('error', (err) => {

@@ -510,14 +510,4 @@ export const defaultUsers: UserAccount[] = [
     password: "mekanik",
     description: "Mekanik Lapangan · Akses Lihat Saja (Read-Only: Status Order & Stok)",
   },
-  {
-    id: "usr-mekanik-2",
-    name: "Mekanik 2",
-    username: "mekanik2",
-    role: "Mekanik",
-    avatarInitials: "M2",
-    phone: "0857-1122-3345",
-    password: "mekanik2",
-    description: "Mekanik Lapangan 2 · Akses Lihat Saja (Read-Only: Status Order & Stok)",
-  },
 ]

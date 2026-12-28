@@ -183,10 +183,7 @@ export function LoginScreen() {
                 • <strong>Admin:</strong> username <code className="bg-blue-100 dark:bg-blue-900/60 px-1 rounded">admin</code> (pass: admin atau 123456)
               </p>
               <p>
-                • <strong>Mekanik:</strong> username <code className="bg-blue-100 dark:bg-blue-900/60 px-1 rounded">mekanik</code> (pass: mekanik atau 123456)
-              </p>
-              <p>
-                • <strong>Mekanik 2 (Read-Only):</strong> username <code className="bg-blue-100 dark:bg-blue-900/60 px-1 rounded">mekanik2</code> (pass: mekanik2 atau 123456)
+                • <strong>Mekanik (Read-Only):</strong> username <code className="bg-blue-100 dark:bg-blue-900/60 px-1 rounded">mekanik</code> (pass: mekanik atau 123456)
               </p>
             </div>
           )}
