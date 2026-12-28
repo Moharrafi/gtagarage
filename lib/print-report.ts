@@ -8,6 +8,18 @@ export interface StockExpenseItem {
   pct: string
 }
 
+export interface UnpaidInvoiceItem {
+  number: string
+  customerName: string
+  customerPhone?: string
+  vehicle: string
+  service: string
+  total: number
+  paid: number
+  remaining: number
+  status: string
+}
+
 export interface FinancialReportData {
   profile: WorkshopProfile
   reportCode: string
@@ -25,6 +37,7 @@ export interface FinancialReportData {
   }
   serviceBreakdown: { name: string; value: number; jobs: number }[]
   stockExpenseBreakdown?: StockExpenseItem[]
+  unpaidInvoices?: UnpaidInvoiceItem[]
 }
 
 function escapeHtml(str: string | number | undefined | null): string {
@@ -55,10 +68,18 @@ export function generateFinancialReportHtml(data: FinancialReportData): string {
     monthlyReport,
     serviceBreakdown = [],
     stockExpenseBreakdown = [],
+    unpaidInvoices = [],
   } = data
 
   const totalServiceJobs = serviceBreakdown.reduce((sum, item) => sum + item.jobs, 0)
   const totalStockQty = stockExpenseBreakdown.reduce((sum, item) => sum + item.qty, 0)
+
+  // Sort expenses descending for Top 5 Belanja Bahan
+  const sortedStockExpenses = [...stockExpenseBreakdown].sort((a, b) => b.amount - a.amount)
+  const top5Expenses = sortedStockExpenses.slice(0, 5)
+  const otherExpenses = sortedStockExpenses.slice(5)
+  const otherTotalAmount = otherExpenses.reduce((sum, item) => sum + item.amount, 0)
+  const otherTotalQty = otherExpenses.reduce((sum, item) => sum + item.qty, 0)
 
   const expenseRatio =
     monthlyReport.pendapatan > 0
@@ -369,59 +390,35 @@ export function generateFinancialReportHtml(data: FinancialReportData): string {
       padding: 6px 8px;
       font-size: 10px;
     }
+    .rank-num {
+      display: inline-block;
+      width: 14px;
+      height: 14px;
+      line-height: 14px;
+      text-align: center;
+      background: #e2e8f0;
+      color: #334155;
+      border-radius: 50%;
+      font-size: 8px;
+      font-weight: 800;
+      margin-right: 5px;
+    }
 
-    /* 5. TECHNICIAN EVALUATION */
-    .tech-box {
+    /* 5. PIUTANG & MONITORING DP */
+    .piutang-box {
       border: 1px solid #cbd5e1;
       border-radius: 8px;
       overflow: hidden;
-      margin-bottom: 12px;
       background: #ffffff;
+      margin-bottom: 12px;
     }
-    .tech-grid {
-      display: grid;
-      grid-template-columns: repeat(${Math.max(1, technicians.length)}, 1fr);
-      divide-x: 1px solid #e2e8f0;
-      padding: 8px 4px;
-    }
-    .tech-cell {
-      text-align: center;
-      padding: 2px 6px;
-      border-right: 1px solid #e2e8f0;
-    }
-    .tech-cell:last-child {
-      border-right: none;
-    }
-    .tech-name {
-      font-size: 10.5px;
-      font-weight: 800;
-      color: #0f172a;
-    }
-    .tech-count {
-      font-size: 8.5px;
-      color: #64748b;
-      margin-top: 1px;
-    }
-    .tech-badge-row {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 4px;
-      margin-top: 4px;
-    }
-    .tech-badge {
+    .status-badge {
       display: inline-block;
-      background: #dcfce7;
-      color: #166534;
-      font-weight: 800;
-      font-size: 8.5px;
-      padding: 1px 5px;
-      border-radius: 3px;
-    }
-    .tech-hours {
-      font-size: 8.5px;
-      color: #475569;
-      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 8px;
+      font-weight: 700;
+      text-transform: uppercase;
     }
 
     /* 6. AUDITOR NOTE */
@@ -504,7 +501,7 @@ export function generateFinancialReportHtml(data: FinancialReportData): string {
     }
 
     /* Page-break control */
-    .header, .title-section, .kpi-grid, .tables-container, .tech-box, .note-box, .signatures-grid {
+    .header, .title-section, .kpi-grid, .tables-container, .piutang-box, .note-box, .signatures-grid {
       page-break-inside: avoid;
       break-inside: avoid;
     }
@@ -613,30 +610,36 @@ export function generateFinancialReportHtml(data: FinancialReportData): string {
         </table>
       </div>
 
-      <!-- Tabel 2: Beban Suku Cadang & Bahan -->
+      <!-- Tabel 2: Top 5 Belanja Bahan Operasional Terbesar -->
       <div class="table-box">
         <div class="table-box-header">
-          <span class="table-box-title">2. Beban Suku Cadang &amp; Bahan</span>
-          <span class="table-box-tag">Pemakaian Stok</span>
+          <span class="table-box-title">2. Top 5 Belanja Bahan Terbesar</span>
+          <span class="table-box-tag">Prioritas Beban</span>
         </div>
         <table class="data-table">
           <thead>
             <tr>
-              <th>Nama Barang Stok</th>
+              <th>Nama Bahan / Stok</th>
               <th class="text-center">Unit</th>
               <th class="text-right">Jumlah (Rp)</th>
               <th class="text-right">%</th>
             </tr>
           </thead>
           <tbody>
-            ${stockExpenseBreakdown.length > 0 ? stockExpenseBreakdown.map((e) => `<tr>
-              <td class="font-semibold">${escapeHtml(e.name)}</td>
+            ${top5Expenses.length > 0 ? top5Expenses.map((e, idx) => `<tr>
+              <td class="font-semibold"><span class="rank-num">${idx + 1}</span>${escapeHtml(e.name)}</td>
               <td class="text-center">${escapeHtml(e.qty)}</td>
               <td class="text-right font-bold">${formatNumber(e.amount)}</td>
               <td class="text-right" style="color: #64748b; font-size: 9px;">${escapeHtml(e.pct)}%</td>
-            </tr>`).join("") : `<tr><td colspan="4" class="text-center" style="padding: 10px; color: #94a3b8; font-style: italic;">Tidak ada pemakaian suku cadang dari stok</td></tr>`}
+            </tr>`).join("") : `<tr><td colspan="4" class="text-center" style="padding: 10px; color: #94a3b8; font-style: italic;">Tidak ada belanja bahan</td></tr>`}
+            ${otherExpenses.length > 0 ? `<tr>
+              <td class="font-semibold" style="color: #64748b; padding-left: 20px;">+ ${otherExpenses.length} Bahan Lainnya</td>
+              <td class="text-center" style="color: #64748b;">${otherTotalQty}</td>
+              <td class="text-right font-semibold" style="color: #64748b;">${formatNumber(otherTotalAmount)}</td>
+              <td class="text-right" style="color: #64748b; font-size: 9px;">${monthlyReport.pengeluaran > 0 ? ((otherTotalAmount / monthlyReport.pengeluaran) * 100).toFixed(1) : "0.0"}%</td>
+            </tr>` : ""}
             <tr class="total-row">
-              <td>TOTAL BEBAN</td>
+              <td>TOTAL BEBAN BELANJA</td>
               <td class="text-center">${totalStockQty}</td>
               <td class="text-right" style="color: #b91c1c;">${formatNumber(monthlyReport.pengeluaran)}</td>
               <td class="text-right">${monthlyReport.pengeluaran > 0 ? "100%" : "0%"}</td>
@@ -646,30 +649,64 @@ export function generateFinancialReportHtml(data: FinancialReportData): string {
       </div>
     </div>
 
-    <!-- 5. EVALUASI PRODUKTIVITAS MEKANIK -->
-    <div class="tech-box">
+    <!-- 3. REKAP PIUTANG & SISA TAGIHAN (PELUNASAN DP) -->
+    <div class="piutang-box">
       <div class="table-box-header">
-        <span class="table-box-title">3. Evaluasi Produktivitas &amp; Efisiensi Tim Mekanik</span>
-        <span class="table-box-tag">Standar KPI &gt; 85% Efisiensi</span>
+        <span class="table-box-title">3. Rekap Piutang &amp; Sisa Tagihan (Pelunasan DP)</span>
+        <span class="table-box-tag" style="color: ${monthlyReport.piutang > 0 ? '#b91c1c' : '#059669'}; font-weight: 800;">
+          ${monthlyReport.piutang > 0 ? `Sisa Piutang: Rp ${formatNumber(monthlyReport.piutang)}` : 'Status: Semua Tagihan Lunas (Rp 0)'}
+        </span>
       </div>
-      <div class="tech-grid">
-        ${technicians.length > 0 ? technicians.map((t) => `<div class="tech-cell">
-          <div class="tech-name">${escapeHtml(t.name)}</div>
-          <div class="tech-count">${escapeHtml(t.completedThisMonth)} Order Selesai</div>
-          <div class="tech-badge-row">
-            <span class="tech-badge">${escapeHtml(t.efficiency)}%</span>
-            <span class="tech-hours">${escapeHtml(t.avgHours)} jam</span>
-          </div>
-        </div>`).join("") : `<div style="padding: 8px; text-align: center; color: #94a3b8;">Belum ada data mekanik</div>`}
+      ${unpaidInvoices.length > 0 ? `
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th style="width: 14%;">No. Invoice</th>
+            <th style="width: 26%;">Pelanggan &amp; Kendaraan</th>
+            <th style="width: 16%;">Layanan</th>
+            <th class="text-right" style="width: 14%;">Total Biaya</th>
+            <th class="text-right" style="width: 14%;">Terbayar (DP)</th>
+            <th class="text-right" style="width: 16%;">Sisa Tagihan</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${unpaidInvoices.map((inv) => `<tr>
+            <td class="font-semibold" style="font-family: monospace; font-size: 9px; color: #0284c7;">${escapeHtml(inv.number)}</td>
+            <td>
+              <div class="font-semibold">${escapeHtml(inv.customerName)}</div>
+              <div style="font-size: 8.5px; color: #64748b;">${escapeHtml(inv.vehicle)}</div>
+            </td>
+            <td><span class="status-badge" style="background: #f1f5f9; color: #334155;">${escapeHtml(inv.service)}</span></td>
+            <td class="text-right font-semibold">${formatNumber(inv.total)}</td>
+            <td class="text-right" style="color: ${inv.paid > 0 ? '#16a34a' : '#64748b'}; font-weight: 600;">
+              ${inv.paid > 0 ? `Rp ${formatNumber(inv.paid)}` : '-'}
+            </td>
+            <td class="text-right font-bold" style="color: #dc2626;">
+              Rp ${formatNumber(inv.remaining)}
+            </td>
+          </tr>`).join("")}
+          <tr class="total-row">
+            <td colspan="3">TOTAL PIUTANG AKTIF (${unpaidInvoices.length} TRANSAKSI)</td>
+            <td class="text-right">${formatNumber(unpaidInvoices.reduce((s, x) => s + x.total, 0))}</td>
+            <td class="text-right" style="color: #16a34a;">${formatNumber(unpaidInvoices.reduce((s, x) => s + x.paid, 0))}</td>
+            <td class="text-right" style="color: #b91c1c;">Rp ${formatNumber(monthlyReport.piutang)}</td>
+          </tr>
+        </tbody>
+      </table>
+      ` : `
+      <div style="padding: 9px 12px; background: #f0fdf4; color: #166534; font-size: 9.5px; display: flex; align-items: center; justify-content: space-between;">
+        <span style="font-weight: 700;">✓ Seluruh transaksi &amp; pengerjaan periode ini telah LUNAS</span>
+        <span style="font-size: 8.5px; color: #15803d; font-weight: 600;">Tidak ada piutang atau sisa tagihan DP tertunggak (Rp 0)</span>
       </div>
+      `}
     </div>
 
-    <!-- 6. CATATAN AUDITOR KEUANGAN -->
+    <!-- 4. CATATAN AUDITOR KEUANGAN -->
     <div class="note-box">
       <strong>Catatan Auditor Bengkel:</strong> ${auditorNoteText}
     </div>
 
-    <!-- 7. PENGESAHAN DUA TANDA TANGAN -->
+    <!-- 5. PENGESAHAN DUA TANDA TANGAN -->
     <div class="signatures-grid">
       <div class="sig-col">
         <span class="sig-role-lead">Dibuat Oleh,</span>

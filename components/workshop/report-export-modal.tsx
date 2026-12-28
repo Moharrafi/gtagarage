@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useMemo } from "react"
 import {
   Printer,
   FileSpreadsheet,
@@ -27,9 +27,10 @@ import { WhatsAppIcon } from "@/components/workshop/whatsapp-icon"
 import { useWorkshop } from "@/lib/store"
 import {
   formatRupiah,
+  invoiceTotal,
 } from "@/lib/data"
 import { cn } from "@/lib/utils"
-import { printFinancialReport, type StockExpenseItem } from "@/lib/print-report"
+import { printFinancialReport, type StockExpenseItem, type UnpaidInvoiceItem } from "@/lib/print-report"
 
 interface ReportExportModalProps {
   open: boolean
@@ -40,9 +41,44 @@ interface ReportExportModalProps {
 }
 
 export function ReportExportModal({ open, onClose, monthlyReport, serviceBreakdown, stockExpenseBreakdown = [] }: ReportExportModalProps) {
-  const { profile, technicians } = useWorkshop()
+  const { profile, technicians, invoices = [] } = useWorkshop()
   const [copiedWa, setCopiedWa] = useState(false)
   const [showPreview, setShowPreview] = useState(true)
+
+  // 1. Rekap Piutang & Sisa Tagihan (Pelunasan DP)
+  const unpaidInvoices = useMemo<UnpaidInvoiceItem[]>(() => {
+    return invoices
+      .filter((inv) => inv.status !== "Lunas")
+      .map((inv) => {
+        const total = invoiceTotal(inv)
+        const paid = inv.paidAmount || 0
+        const remaining = Math.max(0, total - paid)
+        const vehicleDesc = inv.vehicle
+          ? [inv.vehicle.brand, inv.vehicle.model, inv.vehicle.plate].filter(Boolean).join(" - ")
+          : "-"
+        return {
+          number: inv.number,
+          customerName: inv.customer?.name || "Pelanggan",
+          customerPhone: inv.customer?.phone || "",
+          vehicle: vehicleDesc,
+          service: inv.service || "Servis",
+          total,
+          paid,
+          remaining,
+          status: inv.status,
+        }
+      })
+      .filter((inv) => inv.remaining > 0)
+  }, [invoices])
+
+  // 2. Top 5 Belanja Bahan Operasional Terbesar
+  const sortedStockExpenses = useMemo(() => {
+    return [...stockExpenseBreakdown].sort((a, b) => b.amount - a.amount)
+  }, [stockExpenseBreakdown])
+  const top5Expenses = useMemo(() => sortedStockExpenses.slice(0, 5), [sortedStockExpenses])
+  const otherExpenses = useMemo(() => sortedStockExpenses.slice(5), [sortedStockExpenses])
+  const otherTotalAmount = useMemo(() => otherExpenses.reduce((s, x) => s + x.amount, 0), [otherExpenses])
+  const otherTotalQty = useMemo(() => otherExpenses.reduce((s, x) => s + x.qty, 0), [otherExpenses])
 
   const currentDateStr = new Date().toLocaleDateString("id-ID", {
     day: "numeric",
@@ -63,6 +99,7 @@ export function ReportExportModal({ open, onClose, monthlyReport, serviceBreakdo
       monthlyReport,
       serviceBreakdown,
       stockExpenseBreakdown,
+      unpaidInvoices,
     })
   }
 
@@ -102,25 +139,34 @@ export function ReportExportModal({ open, onClose, monthlyReport, serviceBreakdo
       lines.push(`;TOTAL PENDAPATAN;${totalJobs};${monthlyReport.pendapatan};100.0%`)
       lines.push("")
 
-      // Rincian Beban Suku Cadang & Bahan (Menu Stok)
-      lines.push("=== RINCIAN BEBAN SUKU CADANG & BAHAN (MENU STOK) ===")
-      lines.push("No;Nama Suku Cadang / Barang Stok;Jumlah Unit Terpakai;Total Biaya (IDR);Proporsi (%)")
-      if (stockExpenseBreakdown.length > 0) {
-        stockExpenseBreakdown.forEach((e, idx) => {
+      // Top 5 Belanja Bahan Operasional
+      lines.push("=== TOP 5 BELANJA BAHAN OPERASIONAL TERBESAR ===")
+      lines.push("No;Nama Suku Cadang / Bahan;Jumlah Unit;Total Biaya (IDR);Proporsi (%)")
+      if (top5Expenses.length > 0) {
+        top5Expenses.forEach((e, idx) => {
           lines.push(`${idx + 1};${e.name};${e.qty};${e.amount};${e.pct}%`)
         })
+        if (otherExpenses.length > 0) {
+          const otherPct = monthlyReport.pengeluaran > 0 ? ((otherTotalAmount / monthlyReport.pengeluaran) * 100).toFixed(1) : "0.0"
+          lines.push(`;+ ${otherExpenses.length} Bahan Lainnya;${otherTotalQty};${otherTotalAmount};${otherPct}%`)
+        }
       } else {
-        lines.push("1;Tidak ada pemakaian suku cadang dari stok;0;0;0.0%")
+        lines.push("1;Tidak ada belanja bahan dari stok;0;0;0.0%")
       }
-      lines.push(`;TOTAL BEBAN SUKU CADANG;;${monthlyReport.pengeluaran};100.0%`)
+      lines.push(`;TOTAL BEBAN BELANJA;;${monthlyReport.pengeluaran};100.0%`)
       lines.push("")
 
-      // Kinerja Tim Mekanik
-      lines.push("=== KINERJA & PRODUKTIVITAS MEKANIK ===")
-      lines.push("No;Nama Teknisi;Pekerjaan Selesai (Unit);Rata-rata Waktu (Jam);Tingkat Efisiensi (%)")
-      technicians.forEach((t, idx) => {
-        lines.push(`${idx + 1};${t.name};${t.completedThisMonth};${t.avgHours} jam/order;${t.efficiency}%`)
-      })
+      // Rekap Piutang & Sisa Tagihan (Pelunasan DP)
+      lines.push("=== REKAP PIUTANG & SISA TAGIHAN (PELUNASAN DP) ===")
+      lines.push("No;No. Invoice;Nama Pelanggan;Kendaraan;Layanan;Total Tagihan (IDR);DP / Terbayar (IDR);Sisa Piutang (IDR);Status")
+      if (unpaidInvoices.length > 0) {
+        unpaidInvoices.forEach((u, idx) => {
+          lines.push(`${idx + 1};${u.number};${u.customerName};${u.vehicle};${u.service};${u.total};${u.paid};${u.remaining};${u.status}`)
+        })
+        lines.push(`;TOTAL SISA PIUTANG;;;;;;${monthlyReport.piutang};`)
+      } else {
+        lines.push("1;-;Semua tagihan periode ini LUNAS;-;-;0;0;0;Lunas")
+      }
       lines.push("")
       lines.push(`Catatan: Laporan resmi divalidasi oleh sistem ${profile.name || "GTA GARAGE"} pada ${currentDateStr}`)
 
@@ -162,14 +208,18 @@ _Tanggal: ${currentDateStr}_
 🛠️ *PENDAPATAN PER LAYANAN*
 ${serviceBreakdown.map((s) => `• ${s.name}: ${formatRupiah(s.value)} (${s.jobs} unit - ${monthlyReport.pendapatan > 0 ? ((s.value / monthlyReport.pendapatan) * 100).toFixed(1) : "0.0"}%)`).join("\n")}
 
-📉 *BEBAN SUKU CADANG & BAHAN (MENU STOK)*
-${stockExpenseBreakdown.length > 0
-  ? stockExpenseBreakdown.map((e) => `• ${e.name}: ${formatRupiah(e.amount)} (${e.qty} unit - ${e.pct}%)`).join("\n")
-  : "• Tidak ada pemakaian suku cadang dari stok pada periode ini (Rp 0)"}
-• *Total Beban:* ${formatRupiah(monthlyReport.pengeluaran)}
+📦 *TOP 5 BELANJA BAHAN TERBESAR*
+${top5Expenses.length > 0
+  ? top5Expenses.map((e, idx) => `• #${idx + 1} ${e.name}: ${formatRupiah(e.amount)} (${e.qty} unit - ${e.pct}%)`).join("\n") +
+    (otherExpenses.length > 0 ? `\n• + ${otherExpenses.length} bahan lainnya: ${formatRupiah(otherTotalAmount)}` : "")
+  : "• Tidak ada pengeluaran belanja bahan pada periode ini (Rp 0)"}
+• *Total Beban Belanja:* ${formatRupiah(monthlyReport.pengeluaran)}
 
-👥 *PRODUKTIVITAS TEKNISI*
-${technicians.map((t) => `• ${t.name}: ${t.completedThisMonth} order | ${t.avgHours} jam/order | Efisiensi ${t.efficiency}%`).join("\n")}
+⏳ *REKAP PIUTANG & SISA TAGIHAN (PELUNASAN DP)*
+${unpaidInvoices.length > 0
+  ? unpaidInvoices.map((u) => `• ${u.number} - ${u.customerName} (${u.vehicle}): Sisa ${formatRupiah(u.remaining)} dari ${formatRupiah(u.total)}${u.paid > 0 ? ` [DP Masuk ${formatRupiah(u.paid)}]` : " [Belum Bayar]"}`).join("\n")
+  : "• ✓ Semua transaksi telah LUNAS (Tidak ada piutang)"}
+• *Total Piutang Berjalan:* ${formatRupiah(monthlyReport.piutang)}
 
 ━━━━━━━━━━━━━━━━━━━━
 _Laporan resmi dibuat otomatis dari Sistem POS & Operasional ${profile.name || "GTA GARAGE"}._`
@@ -352,6 +402,7 @@ _Laporan resmi dibuat otomatis dari Sistem POS & Operasional ${profile.name || "
                   monthlyReport={monthlyReport}
                   serviceBreakdown={serviceBreakdown}
                   stockExpenseBreakdown={stockExpenseBreakdown}
+                  unpaidInvoices={unpaidInvoices}
                 />
               </div>
             </div>
@@ -376,6 +427,7 @@ _Laporan resmi dibuat otomatis dari Sistem POS & Operasional ${profile.name || "
             monthlyReport={monthlyReport}
             serviceBreakdown={serviceBreakdown}
             stockExpenseBreakdown={stockExpenseBreakdown}
+            unpaidInvoices={unpaidInvoices}
             isPrint
           />
         </div>
@@ -395,6 +447,7 @@ function DocumentPrintLayout({
   monthlyReport,
   serviceBreakdown,
   stockExpenseBreakdown = [],
+  unpaidInvoices = [],
   isPrint = false,
 }: {
   profile: ReturnType<typeof useWorkshop>["profile"]
@@ -404,8 +457,15 @@ function DocumentPrintLayout({
   monthlyReport: { period: string; pendapatan: number; pengeluaran: number; laba: number; labaMargin: number; totalTransaksi: number; rataTransaksi: number; piutang: number }
   serviceBreakdown: { name: string; value: number; jobs: number }[]
   stockExpenseBreakdown?: StockExpenseItem[]
+  unpaidInvoices?: UnpaidInvoiceItem[]
   isPrint?: boolean
 }) {
+  const sortedStockExpenses = [...stockExpenseBreakdown].sort((a, b) => b.amount - a.amount)
+  const top5Expenses = sortedStockExpenses.slice(0, 5)
+  const otherExpenses = sortedStockExpenses.slice(5)
+  const otherTotalAmount = otherExpenses.reduce((s, x) => s + x.amount, 0)
+  const otherTotalQty = otherExpenses.reduce((s, x) => s + x.qty, 0)
+
   return (
     <div className={cn("w-full bg-white text-slate-900 font-sans text-left", isPrint ? "p-0" : "")}>
       {/* 1. KOP SURAT RESMI BENGKEL */}
@@ -573,28 +633,33 @@ function DocumentPrintLayout({
           </table>
         </div>
 
-        {/* Tabel 2: Rincian Beban Suku Cadang & Bahan dari Menu Stok */}
+        {/* Tabel 2: Top 5 Belanja Bahan Operasional Terbesar */}
         <div className="rounded-lg border border-slate-200 overflow-hidden">
           <div className="bg-slate-100 px-3 py-1.5 border-b border-slate-200 flex justify-between items-center">
             <h3 className="text-[11px] font-bold text-slate-900 uppercase">
-              2. Beban Suku Cadang & Bahan (Menu Stok)
+              2. Top 5 Belanja Bahan Terbesar
             </h3>
-            <span className="text-[9px] font-semibold text-slate-500">Pemakaian Stok</span>
+            <span className="text-[9px] font-semibold text-slate-500">Prioritas Beban</span>
           </div>
           <table className="w-full text-[10px] sm:text-[11px] text-left border-collapse">
             <thead className="bg-slate-50 text-[9px] text-slate-600 uppercase border-b border-slate-200">
               <tr>
-                <th className="px-2.5 py-1.5 font-bold">Nama Suku Cadang / Barang Stok</th>
+                <th className="px-2.5 py-1.5 font-bold">Nama Bahan / Stok</th>
                 <th className="px-1.5 py-1.5 text-center font-bold">Unit</th>
                 <th className="px-2 py-1.5 text-right font-bold">Jumlah (Rp)</th>
                 <th className="px-2 py-1.5 text-right font-bold">%</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {stockExpenseBreakdown.length > 0 ? (
-                stockExpenseBreakdown.map((e) => (
+              {top5Expenses.length > 0 ? (
+                top5Expenses.map((e, idx) => (
                   <tr key={e.name}>
-                    <td className="px-2.5 py-1 font-medium text-slate-800">{e.name}</td>
+                    <td className="px-2.5 py-1 font-medium text-slate-800 flex items-center gap-1.5">
+                      <span className="inline-flex size-3.5 items-center justify-center rounded-full bg-slate-200 text-[8px] font-bold text-slate-700">
+                        {idx + 1}
+                      </span>
+                      {e.name}
+                    </td>
                     <td className="px-1.5 py-1 text-center text-slate-600">{e.qty}</td>
                     <td className="px-2 py-1 text-right font-semibold text-slate-900">
                       {e.amount.toLocaleString("id-ID")}
@@ -607,12 +672,22 @@ function DocumentPrintLayout({
               ) : (
                 <tr>
                   <td colSpan={4} className="px-3 py-3 text-center text-slate-500 italic text-[10px]">
-                    Tidak ada pemakaian suku cadang dari stok pada periode ini
+                    Tidak ada belanja bahan pada periode ini
+                  </td>
+                </tr>
+              )}
+              {otherExpenses.length > 0 && (
+                <tr className="text-slate-500 italic text-[9px]">
+                  <td className="px-2.5 py-1 pl-6">+ {otherExpenses.length} Bahan Lainnya</td>
+                  <td className="px-1.5 py-1 text-center">{otherTotalQty}</td>
+                  <td className="px-2 py-1 text-right">{otherTotalAmount.toLocaleString("id-ID")}</td>
+                  <td className="px-2 py-1 text-right font-mono">
+                    {monthlyReport.pengeluaran > 0 ? ((otherTotalAmount / monthlyReport.pengeluaran) * 100).toFixed(1) : "0.0"}%
                   </td>
                 </tr>
               )}
               <tr className="bg-slate-50 font-bold border-t border-slate-300 text-rose-700">
-                <td className="px-2.5 py-1.5 text-slate-950">TOTAL BEBAN</td>
+                <td className="px-2.5 py-1.5 text-slate-950">TOTAL BEBAN BELANJA</td>
                 <td className="px-1.5 py-1.5 text-center text-slate-950">
                   {stockExpenseBreakdown.reduce((acc, x) => acc + x.qty, 0)}
                 </td>
@@ -628,31 +703,81 @@ function DocumentPrintLayout({
         </div>
       </div>
 
-      {/* 5. TABEL EVALUASI MEKANIK */}
+      {/* 3. REKAP PIUTANG & SISA TAGIHAN (PELUNASAN DP) */}
       <div className="rounded-lg border border-slate-200 overflow-hidden my-3">
         <div className="bg-slate-100 px-3 py-1.5 border-b border-slate-200 flex justify-between items-center">
           <h3 className="text-[11px] font-bold text-slate-900 uppercase">
-            3. Evaluasi Produktivitas & Efisiensi Tim Mekanik
+            3. Rekap Piutang & Sisa Tagihan (Pelunasan DP)
           </h3>
-          <span className="text-[9px] text-slate-500">Standar KPI: &gt; 85% Efisiensi</span>
+          <span className={cn("text-[9px] font-bold", monthlyReport.piutang > 0 ? "text-rose-600" : "text-emerald-700")}>
+            {monthlyReport.piutang > 0 ? `Sisa Piutang Berjalan: ${formatRupiah(monthlyReport.piutang)}` : "Status: Semua Tagihan Lunas (Rp 0)"}
+          </span>
         </div>
-        <div className="grid grid-cols-4 divide-x divide-slate-200 p-2 text-center">
-          {technicians.map((t) => (
-            <div key={t.id || t.name} className="px-1 sm:px-2">
-              <p className="text-[11px] font-bold text-slate-950">{t.name}</p>
-              <p className="text-[9px] text-slate-500">{t.completedThisMonth} Order Selesai</p>
-              <div className="mt-1 flex items-center justify-center gap-1">
-                <span className="rounded bg-emerald-100 px-1 py-0.2 text-[8px] sm:text-[9px] font-bold text-emerald-800">
-                  {t.efficiency}%
-                </span>
-                <span className="text-[9px] text-slate-600 font-medium">{t.avgHours} jam</span>
-              </div>
-            </div>
-          ))}
-        </div>
+        {unpaidInvoices.length > 0 ? (
+          <table className="w-full text-[10px] sm:text-[11px] text-left border-collapse">
+            <thead className="bg-slate-50 text-[9px] text-slate-600 uppercase border-b border-slate-200">
+              <tr>
+                <th className="px-2.5 py-1.5 font-bold">No. Invoice</th>
+                <th className="px-2 py-1.5 font-bold">Pelanggan & Kendaraan</th>
+                <th className="px-2 py-1.5 font-bold">Layanan</th>
+                <th className="px-2 py-1.5 text-right font-bold">Total Biaya</th>
+                <th className="px-2 py-1.5 text-right font-bold">Terbayar (DP)</th>
+                <th className="px-2 py-1.5 text-right font-bold">Sisa Tagihan</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {unpaidInvoices.map((inv) => (
+                <tr key={inv.number}>
+                  <td className="px-2.5 py-1 font-mono text-[9px] font-bold text-sky-700">{inv.number}</td>
+                  <td className="px-2 py-1">
+                    <p className="font-semibold text-slate-900">{inv.customerName}</p>
+                    <p className="text-[9px] text-slate-500">{inv.vehicle}</p>
+                  </td>
+                  <td className="px-2 py-1">
+                    <span className="inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[8.5px] font-semibold text-slate-700">
+                      {inv.service}
+                    </span>
+                  </td>
+                  <td className="px-2 py-1 text-right font-medium text-slate-800">
+                    {inv.total.toLocaleString("id-ID")}
+                  </td>
+                  <td className="px-2 py-1 text-right text-emerald-700 font-semibold">
+                    {inv.paid > 0 ? `Rp ${inv.paid.toLocaleString("id-ID")}` : "-"}
+                  </td>
+                  <td className="px-2 py-1 text-right font-bold text-rose-600">
+                    Rp {inv.remaining.toLocaleString("id-ID")}
+                  </td>
+                </tr>
+              ))}
+              <tr className="bg-slate-50 font-bold border-t border-slate-300 text-slate-950">
+                <td colSpan={3} className="px-2.5 py-1.5 text-[9.5px]">
+                  TOTAL PIUTANG AKTIF ({unpaidInvoices.length} TRANSAKSI)
+                </td>
+                <td className="px-2 py-1.5 text-right">
+                  {unpaidInvoices.reduce((s, x) => s + x.total, 0).toLocaleString("id-ID")}
+                </td>
+                <td className="px-2 py-1.5 text-right text-emerald-700">
+                  {unpaidInvoices.reduce((s, x) => s + x.paid, 0).toLocaleString("id-ID")}
+                </td>
+                <td className="px-2 py-1.5 text-right text-rose-700">
+                  Rp {monthlyReport.piutang.toLocaleString("id-ID")}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        ) : (
+          <div className="p-2.5 bg-emerald-50 text-emerald-800 text-[9.5px] flex items-center justify-between">
+            <span className="font-bold flex items-center gap-1.5">
+              <ShieldCheck className="size-3.5 text-emerald-600" /> Seluruh transaksi & pengerjaan periode ini telah LUNAS
+            </span>
+            <span className="text-[8.5px] text-emerald-700 font-semibold">
+              Tidak ada piutang atau sisa tagihan DP tertunggak (Rp 0)
+            </span>
+          </div>
+        )}
       </div>
 
-      {/* 6. CATATAN KEUANGAN */}
+      {/* 4. CATATAN KEUANGAN */}
       <div className="rounded-lg bg-slate-50 border border-slate-200 p-2 sm:p-2.5 my-2.5 text-[9px] sm:text-[10px] text-slate-600 leading-relaxed">
         <strong className="text-slate-900">Catatan Auditor Bengkel:</strong>{" "}
         {monthlyReport.laba < 0 ? (
@@ -677,7 +802,7 @@ function DocumentPrintLayout({
         )}
       </div>
 
-      {/* 7. LEMBAR PENGESAHAN DUA TANDA TANGAN */}
+      {/* 5. LEMBAR PENGESAHAN DUA TANDA TANGAN */}
       <div className="grid grid-cols-2 gap-6 pt-3 mt-3 border-t border-slate-300 text-center">
         <div>
           <p className="text-[9px] font-semibold text-slate-500 uppercase">Dibuat Oleh,</p>

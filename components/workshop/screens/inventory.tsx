@@ -17,6 +17,7 @@ import {
   ChevronRight,
   ChevronDown,
   Filter,
+  Eye,
 } from "lucide-react"
 import { Card } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -480,7 +481,7 @@ export function InventoryScreen() {
       </div>
 
       {/* Big Single Action Button: Catat Belanja Hari Ini */}
-      {canEdit && (
+      {canEdit ? (
         <button
           type="button"
           onClick={() => openAddModal()}
@@ -489,6 +490,11 @@ export function InventoryScreen() {
           <Receipt className="size-5" strokeWidth={2.5} />
           <span>+ Catat Belanja Hari Ini</span>
         </button>
+      ) : (
+        <div className="flex items-center gap-2.5 rounded-2xl border border-amber-500/20 bg-amber-500/10 px-3.5 py-2.5 text-xs font-medium text-amber-700 dark:text-amber-300">
+          <Eye className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+          <span>Mode Mekanik: Akses baca saja (melihat catatan belanja &amp; pengeluaran bahan).</span>
+        </div>
       )}
 
       {/* Pengelompokan Per Bulan (Month Tab Bar) */}

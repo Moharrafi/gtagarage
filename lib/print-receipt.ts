@@ -8,13 +8,15 @@ function formatNumber(val: number): string {
 
 export function calculateReceiptHeightMm(
   invoice: Invoice,
-  paperWidth: "58mm" | "80mm" = "80mm"
+  paperWidth: "58mm" | "80mm" = "80mm",
+  hasComplaint = false
 ): number {
   const is58 = paperWidth === "58mm"
   const factor = is58 ? 1.25 : 1.0
 
   let h = 32 // Header (Brand, slogan, address, phone)
   h += 28 // Meta info (No, date, time, customer, vehicle, plate)
+  if (hasComplaint) h += 7 * factor
 
   const jasaItems = invoice.items.filter((it) => {
     const l = it.label.toLowerCase()
@@ -69,10 +71,11 @@ export function calculateReceiptHeightMm(
 export function generateThermalReceiptHtml(
   invoice: Invoice,
   profile: WorkshopProfile,
-  options: { paperWidth?: "58mm" | "80mm" } = {}
+  options: { paperWidth?: "58mm" | "80mm"; complaint?: string } = {}
 ): string {
   const paperWidth = options.paperWidth || "80mm"
-  const estimatedHeightMm = calculateReceiptHeightMm(invoice, paperWidth)
+  const complaint = options.complaint?.trim() || ""
+  const estimatedHeightMm = calculateReceiptHeightMm(invoice, paperWidth, Boolean(complaint))
   const contentWidth = paperWidth === "58mm" ? "52mm" : "74mm"
 
   const subtotal = invoiceSubtotal(invoice)
@@ -273,6 +276,16 @@ export function generateThermalReceiptHtml(
         <span>Nomor Polisi:</span>
         <span class="font-bold">${escapeHtml(invoice.vehicle?.plate || "-")}</span>
       </div>
+      ${
+        complaint
+          ? `
+      <div class="row" style="align-items: flex-start; gap: 6px; margin-top: 2px;">
+        <span style="flex-shrink: 0;">Kerja:</span>
+        <span class="font-bold" style="text-align: right; word-break: break-word;">${escapeHtml(complaint)}</span>
+      </div>
+      `
+          : ""
+      }
     </div>
 
     <div class="dashed"></div>
@@ -473,7 +486,7 @@ function escapeHtml(str: string): string {
 export function printThermalReceipt(
   invoice: Invoice,
   profile: WorkshopProfile,
-  options: { paperWidth?: "58mm" | "80mm" } = {}
+  options: { paperWidth?: "58mm" | "80mm"; complaint?: string } = {}
 ) {
   if (typeof window === "undefined") return
 

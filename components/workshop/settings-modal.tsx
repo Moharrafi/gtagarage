@@ -466,6 +466,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
 
   const handleSaveProfile = (e: React.FormEvent) => {
     e.preventDefault()
+    if (!canEdit) return
     updateProfile(workshopProfile)
     setProfileSaved(true)
     toast.success("Profil & Struk Disimpan", "Informasi bengkel dan format struk berhasil diperbarui.")
@@ -598,22 +599,24 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
             <span>Voucher</span>
           </button>
 
-          <button
-            type="button"
-            onClick={(e) => {
-              setActiveTab("midtrans")
-              e.currentTarget.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" })
-            }}
-            className={cn(
-              "flex shrink-0 items-center justify-center gap-1.5 rounded-xl py-2 px-3 text-xs font-semibold transition-all whitespace-nowrap active:scale-95 cursor-pointer",
-              activeTab === "midtrans"
-                ? "bg-card text-foreground shadow-xs border border-border/80 dark:bg-slate-800 dark:text-white dark:border-slate-600 dark:shadow-md ring-1 ring-black/[0.04]"
-                : "text-muted-foreground hover:text-foreground hover:bg-black/5 dark:text-slate-400 dark:hover:bg-slate-800/60 dark:hover:text-slate-100"
-            )}
-          >
-            <CreditCard className={cn("size-3.5 shrink-0 transition-colors", activeTab === "midtrans" ? "text-blue-600 dark:text-blue-400" : "text-muted-foreground dark:text-slate-400")} />
-            <span>Midtrans</span>
-          </button>
+          {canEdit && (
+            <button
+              type="button"
+              onClick={(e) => {
+                setActiveTab("midtrans")
+                e.currentTarget.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" })
+              }}
+              className={cn(
+                "flex shrink-0 items-center justify-center gap-1.5 rounded-xl py-2 px-3 text-xs font-semibold transition-all whitespace-nowrap active:scale-95 cursor-pointer",
+                activeTab === "midtrans"
+                  ? "bg-card text-foreground shadow-xs border border-border/80 dark:bg-slate-800 dark:text-white dark:border-slate-600 dark:shadow-md ring-1 ring-black/[0.04]"
+                  : "text-muted-foreground hover:text-foreground hover:bg-black/5 dark:text-slate-400 dark:hover:bg-slate-800/60 dark:hover:text-slate-100"
+              )}
+            >
+              <CreditCard className={cn("size-3.5 shrink-0 transition-colors", activeTab === "midtrans" ? "text-blue-600 dark:text-blue-400" : "text-muted-foreground dark:text-slate-400")} />
+              <span>Midtrans</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -1266,7 +1269,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
         )}
 
         {/* ================= TAB: INTEGRASI MIDTRANS GATEWAY ================= */}
-        {activeTab === "midtrans" && (
+        {activeTab === "midtrans" && canEdit && (
           <div className="space-y-4">
             {/* Status & Banner */}
             <div className="rounded-2xl border border-blue-500/25 bg-blue-500/5 p-4 space-y-2 dark:border-blue-500/30 dark:bg-blue-950/20">
@@ -1613,6 +1616,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
             )}
 
             {/* Bagian 1: Kop Header Struk & Identitas */}
+            <fieldset disabled={!canEdit} className="space-y-4 disabled:opacity-80">
             <div className="space-y-3 rounded-2xl border border-border bg-card/60 p-3.5 dark:border-slate-800 dark:bg-slate-900/40">
               <div className="flex items-center gap-1.5 border-b border-border/70 pb-2 text-xs font-semibold text-foreground dark:border-slate-800">
                 <Store className="size-3.5 text-primary" />
@@ -1784,6 +1788,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                 </div>
               </div>
             </div>
+            </fieldset>
 
             {canEdit ? (
               <button

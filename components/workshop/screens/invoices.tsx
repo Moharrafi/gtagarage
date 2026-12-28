@@ -117,12 +117,15 @@ function formatNumber(val: number): string {
 }
 
 function ThermalReceipt({ invoice, isPrint = false }: { invoice: Invoice; isPrint?: boolean }) {
-  const { profile } = useWorkshop()
+  const { profile, workOrders } = useWorkshop()
   const subtotal = invoiceSubtotal(invoice)
   const discount = invoice.discountAmount || 0
   const total = invoiceTotal(invoice)
   const sisa = Math.max(0, total - invoice.paidAmount)
   const isLunas = invoice.status === "Lunas" || sisa === 0
+  const workOrderNote = invoice.workOrderCode
+    ? workOrders.find((w) => w.code === invoice.workOrderCode)?.complaint?.trim() || ""
+    : ""
 
   const jasaItems = invoice.items.filter((it) => {
     const l = it.label.toLowerCase()
@@ -194,6 +197,11 @@ function ThermalReceipt({ invoice, isPrint = false }: { invoice: Invoice; isPrin
         <div className={cn("font-bold", isPrint ? "text-black" : "text-slate-900")}>
           Plat: {invoice.vehicle.plate}
         </div>
+        {workOrderNote && (
+          <div className={cn("leading-snug", isPrint ? "text-black" : "text-slate-800")}>
+            <span className="font-bold">Kerja:</span> {workOrderNote}
+          </div>
+        )}
       </div>
 
       {/* Dashed Separator */}
@@ -540,6 +548,16 @@ export function InvoicesScreen() {
   const [copiedMidtransUrl, setCopiedMidtransUrl] = useState(false)
   const [printTargetInvoice, setPrintTargetInvoice] = useState<Invoice | null>(null)
 
+  const workOrderNoteByCode = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const w of workOrders) {
+      if (w.code && w.complaint?.trim()) {
+        map.set(w.code, w.complaint.trim())
+      }
+    }
+    return map
+  }, [workOrders])
+
   function handlePrintInvoice(inv?: Invoice | null, paperWidth: "80mm" | "58mm" = "80mm") {
     const target = inv || paidInvoice || payFor || active
     if (!target) {
@@ -548,7 +566,8 @@ export function InvoicesScreen() {
     }
     setPrintTargetInvoice(target)
     toast.info("Menyiapkan Struk", `Membuka dialog cetak thermal ${paperWidth}...`)
-    printThermalReceipt(target, profile, { paperWidth })
+    const complaint = target.workOrderCode ? workOrderNoteByCode.get(target.workOrderCode) : undefined
+    printThermalReceipt(target, profile, { paperWidth, complaint })
   }
 
   // Calculate live amount for QRIS API request
@@ -857,6 +876,7 @@ export function InvoicesScreen() {
             i.vehicle.brand,
             i.vehicle.model,
             i.service,
+            i.workOrderCode ? workOrderNoteByCode.get(i.workOrderCode) || "" : "",
             i.method || "",
             i.paymentRef || "",
           ]
@@ -866,7 +886,7 @@ export function InvoicesScreen() {
         }
       }
     })
-  }, [invoiceList, filter, query, searchField])
+  }, [invoiceList, filter, query, searchField, workOrderNoteByCode])
 
   const currentMonth = new Date().getMonth()
   const currentYear = new Date().getFullYear()
@@ -1216,49 +1236,58 @@ export function InvoicesScreen() {
             )}
           </Card>
         ) : (
-          list.map((inv) => (
-            <Card key={inv.id} className="gap-0 p-0">
-              <button
-                type="button"
-                onClick={() => {
-                  setActive(inv)
-                  setSheetTab("detail")
-                }}
-                className="flex w-full items-center gap-3 p-3.5 text-left"
-              >
-                <ServiceIcon service={inv.service} size="sm" />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">{inv.customer.name}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {inv.number} · {inv.date}
-                  </p>
-                  <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
-                    <PaymentStatusBadge status={inv.status} />
-                    {inv.paidAmount > 0 && inv.status !== "Lunas" && (
-                      <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-400 border border-amber-500/20">
-                        DP: {formatRupiah(inv.paidAmount)}
-                      </span>
-                    )}
-                    {inv.discountAmount && inv.discountAmount > 0 ? (
-                      <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 border border-emerald-500/20">
-                        <Tag className="size-2.5" />
-                        {inv.discountCode || "Diskon"} (-{formatRupiah(inv.discountAmount)})
-                      </span>
-                    ) : null}
-                  </div>
-                </div>
-                <div className="text-right">
-                  <p className="text-sm font-semibold">{formatRupiah(invoiceTotal(inv))}</p>
-                  {inv.paidAmount > 0 && inv.status !== "Lunas" && (
-                    <p className="text-[10px] text-amber-600 dark:text-amber-400 font-semibold mt-0.5">
-                      Sisa {formatRupiah(Math.max(0, invoiceTotal(inv) - inv.paidAmount))}
+          list.map((inv) => {
+            const vehicleName = `${inv.vehicle?.brand || ""} ${inv.vehicle?.model || ""}`.trim()
+            const note = inv.workOrderCode ? workOrderNoteByCode.get(inv.workOrderCode) || "" : ""
+            return (
+              <Card key={inv.id} className="gap-0 p-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActive(inv)
+                    setSheetTab("detail")
+                  }}
+                  className="flex w-full items-center gap-3 p-3.5 text-left"
+                >
+                  <ServiceIcon service={inv.service} size="sm" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium">{inv.customer.name}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {inv.number} · {inv.date}
                     </p>
-                  )}
-                  <ChevronRight className="ml-auto mt-1 size-4 text-muted-foreground" />
-                </div>
-              </button>
-            </Card>
-          ))
+                    {(vehicleName || note) && (
+                      <p className="mt-0.5 truncate text-[11px] font-medium text-foreground/80">
+                        {[vehicleName, note].filter(Boolean).join(" · ")}
+                      </p>
+                    )}
+                    <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
+                      <PaymentStatusBadge status={inv.status} />
+                      {inv.paidAmount > 0 && inv.status !== "Lunas" && (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-400 border border-amber-500/20">
+                          DP: {formatRupiah(inv.paidAmount)}
+                        </span>
+                      )}
+                      {inv.discountAmount && inv.discountAmount > 0 ? (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 border border-emerald-500/20">
+                          <Tag className="size-2.5" />
+                          {inv.discountCode || "Diskon"} (-{formatRupiah(inv.discountAmount)})
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <p className="text-sm font-semibold">{formatRupiah(invoiceTotal(inv))}</p>
+                    {inv.paidAmount > 0 && inv.status !== "Lunas" && (
+                      <p className="text-[10px] text-amber-600 dark:text-amber-400 font-semibold mt-0.5">
+                        Sisa {formatRupiah(Math.max(0, invoiceTotal(inv) - inv.paidAmount))}
+                      </p>
+                    )}
+                    <ChevronRight className="ml-auto mt-1 size-4 text-muted-foreground" />
+                  </div>
+                </button>
+              </Card>
+            )
+          })
         )}
       </div>
 
@@ -1314,6 +1343,16 @@ export function InvoicesScreen() {
                     <span>Ref. Pekerjaan</span>
                     <span className="font-medium text-foreground">{active.workOrderCode}</span>
                   </div>
+                  {active.workOrderCode && workOrderNoteByCode.get(active.workOrderCode) && (
+                    <div className="mt-2 pt-2 border-t border-border/70">
+                      <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                        Keterangan Pengerjaan
+                      </p>
+                      <p className="mt-0.5 text-xs font-semibold text-foreground leading-relaxed">
+                        {workOrderNoteByCode.get(active.workOrderCode)}
+                      </p>
+                    </div>
+                  )}
                 </div>
 
                 <ul className="space-y-2">
