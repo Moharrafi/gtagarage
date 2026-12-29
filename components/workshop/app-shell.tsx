@@ -109,25 +109,41 @@ function AppShellInner() {
   const displayTitle = tab === "beranda" ? (profile.name || head.title) : head.title
   const audioRef = useRef<HTMLAudioElement | null>(null)
 
-  // Listen for Service Worker messages to play sound and vibrate
+  // Sync tab from URL query (?tab=pekerjaan / ?tab=invoices) when launched from push notification
   useEffect(() => {
-    if (!('serviceWorker' in navigator)) return;
+    if (typeof window === "undefined") return
+    const applyTabFromUrl = (rawUrl: string) => {
+      try {
+        const parsed = new URL(rawUrl, window.location.origin)
+        const t = (parsed.searchParams.get("tab") || "").toLowerCase()
+        if (t === "pekerjaan" || t === "work-orders") setTab("pekerjaan")
+        else if (t === "stok" || t === "inventory") setTab("stok")
+        else if (t === "invoice" || t === "invoices") setTab("invoice")
+        else if (t === "analitik" || t === "analytics") setTab("analitik")
+        else if (t === "beranda" || t === "dashboard") setTab("beranda")
+      } catch {}
+    }
+
+    applyTabFromUrl(window.location.href)
+
+    if (!('serviceWorker' in navigator)) return
 
     const handleMessage = (event: MessageEvent) => {
       if (event.data && event.data.type === 'PLAY_SOUND') {
-        playCashInSound();
-        
+        playCashInSound()
         if (event.data.vibrate && 'vibrate' in navigator) {
-          navigator.vibrate([200, 100, 200, 100, 200, 100, 400]);
+          navigator.vibrate([200, 100, 200, 100, 200, 100, 400])
         }
+      } else if (event.data && event.data.type === 'NAVIGATE_TAB' && event.data.url) {
+        applyTabFromUrl(event.data.url)
       }
-    };
+    }
 
-    navigator.serviceWorker.addEventListener('message', handleMessage);
+    navigator.serviceWorker.addEventListener('message', handleMessage)
     return () => {
-      navigator.serviceWorker.removeEventListener('message', handleMessage);
-    };
-  }, []);
+      navigator.serviceWorker.removeEventListener('message', handleMessage)
+    }
+  }, [])
 
   useEffect(() => {
     // Reset window and document scroll to prevent iPhone address-bar & keyboard displacement

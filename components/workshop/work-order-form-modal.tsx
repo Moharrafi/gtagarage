@@ -6,7 +6,14 @@ import { BottomSheet } from "@/components/workshop/bottom-sheet"
 import { Input } from "@/components/ui/input"
 import { toast } from "@/components/workshop/toast"
 import { cn } from "@/lib/utils"
-import { formatRupiah, formatThousandsInput, parseDigitsInput, parseComplaintItems } from "@/lib/data"
+import {
+  formatRupiah,
+  formatThousandsInput,
+  parseDigitsInput,
+  parseComplaintEntries,
+  serializeComplaintEntries,
+  type ComplaintItem,
+} from "@/lib/data"
 import type {
   WorkOrder,
   WorkStatus,
@@ -132,8 +139,9 @@ export const WorkOrderFormModal = React.memo(function WorkOrderFormModal({
   onSave,
 }: WorkOrderFormModalProps) {
   const [form, setForm] = useState<WorkOrderInput>(emptyForm)
-  const [complaintItems, setComplaintItems] = useState<string[]>([])
+  const [complaintItems, setComplaintItems] = useState<ComplaintItem[]>([])
   const [complaintInput, setComplaintInput] = useState("")
+  const [complaintPriceInput, setComplaintPriceInput] = useState<number>(0)
   const complaintInputRef = useRef<HTMLInputElement>(null)
 
   // Full-Screen / Mobile Unified Catalog Picker State
@@ -146,7 +154,7 @@ export const WorkOrderFormModal = React.memo(function WorkOrderFormModal({
     if (open) {
       if (editItem) {
         setForm(fromWorkOrder(editItem))
-        setComplaintItems(parseComplaintItems(editItem.complaint))
+        setComplaintItems(parseComplaintEntries(editItem.complaint))
       } else {
         setForm({
           ...emptyForm,
@@ -158,22 +166,63 @@ export const WorkOrderFormModal = React.memo(function WorkOrderFormModal({
         setComplaintItems([])
       }
       setComplaintInput("")
+      setComplaintPriceInput(0)
       setCatalogPickerOpen(false)
       setPickerSearch("")
       setPickerCategory("all")
     }
   }, [open, editItem])
 
+  const complaintPriceSum = useMemo(
+    () => complaintItems.reduce((sum, item) => sum + (item.price || 0), 0),
+    [complaintItems]
+  )
+  const hasPricedComplaintItems = useMemo(
+    () => complaintItems.some((item) => item.price > 0),
+    [complaintItems]
+  )
+
+  function syncLaborFromItems(nextItems: ComplaintItem[]) {
+    const sum = nextItems.reduce((s, it) => s + (it.price || 0), 0)
+    if (nextItems.some((it) => it.price > 0)) {
+      setForm((prev) => ({ ...prev, laborCost: sum }))
+    }
+  }
+
   function addComplaintItem() {
     const trimmed = complaintInput.trim()
     if (!trimmed) return
-    setComplaintItems((prev) => [...prev, trimmed])
+    const nextItem: ComplaintItem = {
+      name: trimmed,
+      price: complaintPriceInput > 0 ? complaintPriceInput : 0,
+    }
+    const nextItems = [...complaintItems, nextItem]
+    setComplaintItems(nextItems)
+    syncLaborFromItems(nextItems)
     setComplaintInput("")
+    setComplaintPriceInput(0)
     complaintInputRef.current?.focus()
   }
 
+  function updateComplaintItemPrice(index: number, raw: string) {
+    const newPrice = parseDigitsInput(raw)
+    const nextItems = complaintItems.map((it, i) =>
+      i === index ? { ...it, price: newPrice } : it
+    )
+    setComplaintItems(nextItems)
+    syncLaborFromItems(nextItems)
+  }
+
   function removeComplaintItem(index: number) {
-    setComplaintItems((prev) => prev.filter((_, i) => i !== index))
+    const nextItems = complaintItems.filter((_, i) => i !== index)
+    setComplaintItems(nextItems)
+    const hasAnyPrice = nextItems.some((it) => it.price > 0)
+    if (hasAnyPrice) {
+      const sum = nextItems.reduce((s, it) => s + (it.price || 0), 0)
+      setForm((prev) => ({ ...prev, laborCost: sum }))
+    } else if (hasPricedComplaintItems) {
+      setForm((prev) => ({ ...prev, laborCost: 0 }))
+    }
   }
 
   const selectedRate = useMemo(() => {
@@ -301,13 +350,19 @@ export const WorkOrderFormModal = React.memo(function WorkOrderFormModal({
       return
     }
     const pendingComplaint = complaintInput.trim()
-    const finalComplaintList = pendingComplaint
-      ? [...complaintItems, pendingComplaint]
+    const finalComplaintList: ComplaintItem[] = pendingComplaint
+      ? [
+          ...complaintItems,
+          { name: pendingComplaint, price: complaintPriceInput > 0 ? complaintPriceInput : 0 },
+        ]
       : complaintItems
+    const pricedSum = finalComplaintList.reduce((s, it) => s + (it.price || 0), 0)
+    const shouldAutoLabor = finalComplaintList.some((it) => it.price > 0)
 
     const finalForm: WorkOrderInput = {
       ...form,
-      complaint: finalComplaintList.join("\n"),
+      complaint: serializeComplaintEntries(finalComplaintList),
+      laborCost: shouldAutoLabor ? pricedSum : form.laborCost,
       hasDp: Boolean(form.hasDp && (form.dpAmount || 0) > 0),
       dpAmount: form.hasDp ? (Number(form.dpAmount) || 0) : 0,
       dpMethod: form.hasDp && (form.dpAmount || 0) > 0 ? (form.dpMethod || "Tunai") : undefined,
@@ -828,7 +883,7 @@ export const WorkOrderFormModal = React.memo(function WorkOrderFormModal({
           <div className="space-y-2.5">
             <div className="flex items-center justify-between">
               <label className={cn(labelCls, "mb-0")} htmlFor="modal-wo-complaint">
-                Keluhan / Permintaan
+                Keluhan / Daftar Pekerjaan &amp; Harga per Part
               </label>
               {complaintItems.length > 0 && (
                 <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-bold text-primary tabular-nums">
@@ -837,7 +892,7 @@ export const WorkOrderFormModal = React.memo(function WorkOrderFormModal({
               )}
             </div>
 
-            <div className="flex gap-2">
+            <div className="flex flex-col sm:flex-row gap-2">
               <Input
                 ref={complaintInputRef}
                 id="modal-wo-complaint"
@@ -849,47 +904,96 @@ export const WorkOrderFormModal = React.memo(function WorkOrderFormModal({
                     addComplaintItem()
                   }
                 }}
-                placeholder="cth. Velg depan belakang, Bak kalter..."
+                placeholder="Nama part / pekerjaan (cth. Rangka, Pelek)"
                 className="flex-1 h-10 rounded-xl bg-card"
               />
-              <button
-                type="button"
-                onClick={addComplaintItem}
-                disabled={!complaintInput.trim()}
-                className="inline-flex shrink-0 items-center justify-center gap-1 rounded-xl bg-primary px-3.5 h-10 text-xs font-semibold text-primary-foreground shadow-xs transition-all hover:bg-primary/90 active:scale-95 disabled:opacity-45 disabled:pointer-events-none cursor-pointer"
-              >
-                <Plus className="size-3.5" strokeWidth={2.6} />
-                <span>Tambah</span>
-              </button>
+              <div className="flex gap-2">
+                <div className="relative flex-1 sm:w-36">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-muted-foreground select-none">
+                    Rp
+                  </span>
+                  <Input
+                    type="text"
+                    inputMode="numeric"
+                    value={formatThousandsInput(complaintPriceInput)}
+                    onChange={(e) => setComplaintPriceInput(parseDigitsInput(e.target.value))}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault()
+                        addComplaintItem()
+                      }
+                    }}
+                    placeholder="Harga (opsional)"
+                    aria-label="Harga per part"
+                    className="h-10 rounded-xl bg-card pl-8 pr-2.5 text-xs font-mono font-semibold placeholder:font-sans placeholder:font-normal"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={addComplaintItem}
+                  disabled={!complaintInput.trim()}
+                  className="inline-flex shrink-0 items-center justify-center gap-1 rounded-xl bg-primary px-3.5 h-10 text-xs font-semibold text-primary-foreground shadow-xs transition-all hover:bg-primary/90 active:scale-95 disabled:opacity-45 disabled:pointer-events-none cursor-pointer"
+                >
+                  <Plus className="size-3.5" strokeWidth={2.6} />
+                  <span>Tambah</span>
+                </button>
+              </div>
             </div>
 
             {complaintItems.length > 0 ? (
-              <ul className="space-y-1.5 rounded-xl border border-border/80 bg-muted/25 p-2">
-                {complaintItems.map((item, idx) => (
-                  <li
-                    key={`${item}-${idx}`}
-                    className="flex items-center gap-2.5 rounded-lg bg-card px-2.5 py-2 border border-border/60 shadow-2xs"
-                  >
-                    <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[10px] font-bold text-primary tabular-nums">
-                      {idx + 1}
-                    </span>
-                    <span className="flex-1 min-w-0 text-xs font-medium text-foreground break-words">
-                      {item}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => removeComplaintItem(idx)}
-                      aria-label={`Hapus item ${item}`}
-                      className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive transition-colors cursor-pointer"
+              <div className="space-y-2 rounded-xl border border-border/80 bg-muted/25 p-2">
+                <ul className="space-y-1.5">
+                  {complaintItems.map((item, idx) => (
+                    <li
+                      key={`${item.name}-${idx}`}
+                      className="flex items-center gap-2 rounded-lg bg-card px-2.5 py-1.5 border border-border/60 shadow-2xs"
                     >
-                      <X className="size-3.5" />
-                    </button>
-                  </li>
-                ))}
-              </ul>
+                      <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[10px] font-bold text-primary tabular-nums">
+                        {idx + 1}
+                      </span>
+                      <span className="flex-1 min-w-0 text-xs font-medium text-foreground break-words">
+                        {item.name}
+                      </span>
+                      <div className="relative w-28 shrink-0">
+                        <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[10px] font-bold text-muted-foreground select-none">
+                          Rp
+                        </span>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={formatThousandsInput(item.price)}
+                          onChange={(e) => updateComplaintItemPrice(idx, e.target.value)}
+                          placeholder="0"
+                          aria-label={`Harga untuk ${item.name}`}
+                          className="w-full h-7 rounded-md border border-input bg-muted/40 pl-6.5 pr-2 text-right text-xs font-mono font-semibold text-foreground placeholder:text-muted-foreground/60 focus:bg-card focus:outline-none focus:ring-1 focus:ring-primary"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => removeComplaintItem(idx)}
+                        aria-label={`Hapus item ${item.name}`}
+                        className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive transition-colors cursor-pointer"
+                      >
+                        <X className="size-3.5" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+
+                {hasPricedComplaintItems && (
+                  <div className="flex items-center justify-between border-t border-border/60 px-2 pt-2 pb-0.5 text-xs">
+                    <span className="font-medium text-muted-foreground">
+                      Total dari daftar ({complaintItems.filter((i) => i.price > 0).length}/{complaintItems.length} item berharga)
+                    </span>
+                    <span className="font-bold font-mono text-primary">
+                      {formatRupiah(complaintPriceSum)}
+                    </span>
+                  </div>
+                )}
+              </div>
             ) : (
               <p className="text-[11px] text-muted-foreground">
-                Ketik satu item/part lalu tekan <strong className="font-semibold text-foreground/80">Enter</strong> atau klik <strong className="font-semibold text-foreground/80">Tambah</strong> untuk membuat daftar.
+                Isi nama part dan harga opsional, lalu tekan <strong className="font-semibold text-foreground/80">Enter</strong> atau klik <strong className="font-semibold text-foreground/80">Tambah</strong>. Total harga otomatis dijumlahkan ke Biaya Jasa.
               </p>
             )}
           </div>
@@ -902,8 +1006,13 @@ export const WorkOrderFormModal = React.memo(function WorkOrderFormModal({
                   <Banknote className="size-3" />
                 </span>
                 <span>Biaya Jasa (Rp)</span>
+                {hasPricedComplaintItems && (
+                  <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                    Otomatis dari list
+                  </span>
+                )}
               </label>
-              {form.laborCost > 0 && (
+              {form.laborCost > 0 && !hasPricedComplaintItems && (
                 <button
                   type="button"
                   onClick={() => setForm({ ...form, laborCost: 0 })}
@@ -924,10 +1033,15 @@ export const WorkOrderFormModal = React.memo(function WorkOrderFormModal({
                 type="text"
                 inputMode="numeric"
                 value={formatThousandsInput(form.laborCost)}
+                readOnly={hasPricedComplaintItems}
                 onChange={(e) => {
+                  if (hasPricedComplaintItems) return
                   setForm({ ...form, laborCost: parseDigitsInput(e.target.value) })
                 }}
-                className="pl-11 pr-4 text-base font-bold font-mono h-11 rounded-xl bg-card border-input focus:ring-primary placeholder:text-muted-foreground placeholder:font-sans placeholder:font-normal placeholder:text-sm"
+                className={cn(
+                  "pl-11 pr-4 text-base font-bold font-mono h-11 rounded-xl bg-card border-input focus:ring-primary placeholder:text-muted-foreground placeholder:font-sans placeholder:font-normal placeholder:text-sm",
+                  hasPricedComplaintItems && "bg-muted/60 text-emerald-700 dark:text-emerald-300 cursor-default"
+                )}
                 placeholder="0"
               />
             </div>

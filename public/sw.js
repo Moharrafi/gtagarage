@@ -1,4 +1,4 @@
-const CACHE_NAME = 'gtagarage-pwa-v19'
+const CACHE_NAME = 'gtagarage-pwa-v20'
 const PRECACHE_ASSETS = [
   '/',
   '/manifest.webmanifest',
@@ -128,27 +128,31 @@ self.addEventListener('push', (event) => {
     body: data.body,
     icon: data.icon || '/logo.png',
     badge: '/logo.png',
-    vibrate: [200, 100, 200, 100, 200, 100, 400],
+    vibrate: [200, 100, 200],
     requireInteraction: true,
+    tag: data.tag || undefined,
+    renotify: Boolean(data.tag),
     data: {
       url: data.url || '/',
     },
   }
 
-  event.waitUntil(
-    Promise.all([
-      self.registration.showNotification(data.title, options),
+  const tasks = [self.registration.showNotification(data.title, options)]
+  if (data.sound) {
+    tasks.push(
       clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
         clientList.forEach((client) => {
           client.postMessage({
             type: 'PLAY_SOUND',
-            sound: data.sound || '/media/cash-in.mp3',
+            sound: data.sound,
             vibrate: true,
           })
         })
-      }),
-    ])
-  )
+      })
+    )
+  }
+
+  event.waitUntil(Promise.all(tasks))
 })
 
 // Handle Notification Clicks
@@ -159,10 +163,11 @@ self.addEventListener('notificationclick', (event) => {
 
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
-      // If a window client is already open, focus it and navigate
+      // If a window client of this app is already open, focus it and switch tab
       for (let i = 0; i < clientList.length; i++) {
         const client = clientList[i]
-        if (client.url === targetUrl && 'focus' in client) {
+        if ('focus' in client) {
+          client.postMessage({ type: 'NAVIGATE_TAB', url: targetUrl })
           return client.focus()
         }
       }

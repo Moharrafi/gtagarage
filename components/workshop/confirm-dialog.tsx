@@ -2,11 +2,11 @@
 
 import { useState, useEffect, useCallback, useRef } from "react"
 import { createPortal } from "react-dom"
-import { AlertTriangle, Trash2, RotateCcw, Power, X } from "lucide-react"
+import { AlertTriangle, Trash2, RotateCcw, Power, X, Zap, CheckCircle2 } from "lucide-react"
 import { cn } from "@/lib/utils"
 
-export type ConfirmVariant = "destructive" | "warning" | "default"
-export type ConfirmIconType = "trash" | "alert" | "reset" | "power"
+export type ConfirmVariant = "destructive" | "warning" | "default" | "success"
+export type ConfirmIconType = "trash" | "alert" | "reset" | "power" | "zap" | "check"
 
 export interface ConfirmOptions {
   title: string
@@ -123,6 +123,10 @@ export function ConfirmDialog() {
         return <Power className="size-5" />
       case "reset":
         return <RotateCcw className="size-5" />
+      case "zap":
+        return <Zap className="size-5" />
+      case "check":
+        return <CheckCircle2 className="size-5" />
       case "alert":
         return <AlertTriangle className="size-5" />
       case "trash":
@@ -136,6 +140,8 @@ export function ConfirmDialog() {
       ? "bg-amber-500/15 text-amber-600 ring-4 ring-amber-500/10 dark:text-amber-400"
       : options.variant === "destructive"
       ? "bg-rose-500/15 text-rose-600 ring-4 ring-rose-500/10 dark:text-rose-400"
+      : options.variant === "success"
+      ? "bg-emerald-500/15 text-emerald-600 ring-4 ring-emerald-500/10 dark:text-emerald-400"
       : "bg-primary/15 text-primary ring-4 ring-primary/10"
 
   const confirmBtnClasses =
@@ -143,6 +149,8 @@ export function ConfirmDialog() {
       ? "bg-amber-600 hover:bg-amber-700 text-white shadow-sm shadow-amber-600/25"
       : options.variant === "destructive"
       ? "bg-rose-600 hover:bg-rose-700 text-white shadow-sm shadow-rose-600/25"
+      : options.variant === "success"
+      ? "bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm shadow-emerald-600/25"
       : "bg-primary hover:bg-primary/90 text-white shadow-sm shadow-primary/25"
 
   return createPortal(

@@ -15,7 +15,7 @@ import { WhatsAppIcon } from "@/components/workshop/whatsapp-icon"
 import { toast } from "@/components/workshop/toast"
 import { confirmModal } from "@/components/workshop/confirm-dialog"
 import { WorkOrderFormModal } from "@/components/workshop/work-order-form-modal"
-import { formatRupiah, workOrderTotal, invoiceTotal, parseComplaintItems, type WorkStatus, type ServiceType, type WorkOrder, type Part, type Invoice } from "@/lib/data"
+import { formatRupiah, workOrderTotal, invoiceTotal, parseComplaintEntries, type WorkStatus, type ServiceType, type WorkOrder, type Part, type Invoice } from "@/lib/data"
 import { useWorkshop, type WorkOrderInput } from "@/lib/store"
 import { SearchFilterBar, type SearchFilterOption } from "@/components/workshop/search-filter-bar"
 
@@ -130,7 +130,19 @@ export function WorkOrdersScreen({ onNavigate }: WorkOrdersScreenProps = {}) {
   const [payValidation, setPayValidation] = useState<{ wo: WorkOrder; inv?: Invoice } | null>(null)
   const [isProcessingPay, setIsProcessingPay] = useState(false)
 
-  function handleStartWork(w: WorkOrder) {
+  async function handleStartWork(w: WorkOrder) {
+    const vehicleLabel = `${w.vehicle.brand} ${w.vehicle.model}`.trim()
+    const plateInfo = w.vehicle.plate && w.vehicle.plate !== "-" ? ` (${w.vehicle.plate})` : ""
+    const ok = await confirmModal({
+      title: "Mulai Kerjakan Unit?",
+      description: `Ubah status ${vehicleLabel}${plateInfo} milik ${w.customer.name} (${w.code}) dari Antrian menjadi Dikerjakan (60%)?`,
+      confirmText: "Ya, Mulai",
+      cancelText: "Batal",
+      variant: "default",
+      icon: "zap",
+    })
+    if (!ok) return
+
     const updatedInput: WorkOrderInput = {
       ...fromWorkOrder(w),
       technician: w.technician || "Owner",
@@ -139,11 +151,23 @@ export function WorkOrdersScreen({ onNavigate }: WorkOrdersScreenProps = {}) {
     updateWorkOrder(w.id, updatedInput)
     toast.success(
       "Pekerjaan Dimulai!",
-      `${w.vehicle.brand} ${w.vehicle.model} (${w.vehicle.plate}) status diubah ke Dikerjakan.`
+      `${vehicleLabel}${plateInfo} status diubah ke Dikerjakan.`
     )
   }
 
-  function handleQuickComplete(w: WorkOrder) {
+  async function handleQuickComplete(w: WorkOrder) {
+    const vehicleLabel = `${w.vehicle.brand} ${w.vehicle.model}`.trim()
+    const plateInfo = w.vehicle.plate && w.vehicle.plate !== "-" ? ` (${w.vehicle.plate})` : ""
+    const ok = await confirmModal({
+      title: "Selesaikan Pengerjaan?",
+      description: `Tandai pengerjaan ${vehicleLabel}${plateInfo} milik ${w.customer.name} (${w.code}) sudah selesai dan ubah status menjadi Siap Diambil (90%)?`,
+      confirmText: "Ya, Selesai",
+      cancelText: "Batal",
+      variant: "success",
+      icon: "check",
+    })
+    if (!ok) return
+
     const updatedInput: WorkOrderInput = {
       ...fromWorkOrder(w),
       status: "Siap Diambil",
@@ -151,11 +175,11 @@ export function WorkOrdersScreen({ onNavigate }: WorkOrdersScreenProps = {}) {
     updateWorkOrder(w.id, updatedInput)
     toast.success(
       "Pengerjaan Selesai!",
-      `${w.vehicle.brand} ${w.vehicle.model} (${w.vehicle.plate}) telah selesai dan siap diserahkan ke pelanggan.`
+      `${vehicleLabel}${plateInfo} telah selesai dan siap diserahkan ke pelanggan.`
     )
   }
 
-  function handleFinalComplete(w: WorkOrder) {
+  async function handleFinalComplete(w: WorkOrder) {
     const matchingInv = invoices.find((inv) => inv.workOrderCode === w.code)
     const isPaid = matchingInv && matchingInv.status === "Lunas"
 
@@ -164,6 +188,18 @@ export function WorkOrdersScreen({ onNavigate }: WorkOrdersScreenProps = {}) {
       return
     }
 
+    const vehicleLabel = `${w.vehicle.brand} ${w.vehicle.model}`.trim()
+    const plateInfo = w.vehicle.plate && w.vehicle.plate !== "-" ? ` (${w.vehicle.plate})` : ""
+    const ok = await confirmModal({
+      title: "Selesaikan & Serahkan Unit?",
+      description: `Pastikan unit ${vehicleLabel}${plateInfo} milik ${w.customer.name} (${w.code}) sudah diserahkan ke pelanggan. Pembayaran sudah Lunas — status akan ditutup ke Selesai (100%).`,
+      confirmText: "Ya, Serahkan Unit",
+      cancelText: "Batal",
+      variant: "success",
+      icon: "check",
+    })
+    if (!ok) return
+
     const updatedInput: WorkOrderInput = {
       ...fromWorkOrder(w),
       status: "Selesai",
@@ -171,7 +207,7 @@ export function WorkOrdersScreen({ onNavigate }: WorkOrdersScreenProps = {}) {
     updateWorkOrder(w.id, updatedInput)
     toast.success(
       "Pekerjaan Selesai (100%)",
-      `Unit ${w.vehicle.brand} (${w.vehicle.plate}) telah diserahkan (Pembayaran Lunas).`
+      `Unit ${vehicleLabel}${plateInfo} telah diserahkan (Pembayaran Lunas).`
     )
   }
 
@@ -484,18 +520,24 @@ export function WorkOrdersScreen({ onNavigate }: WorkOrdersScreenProps = {}) {
                 <div className="overflow-hidden">
                   <div className="space-y-3 border-t border-border p-3.5">
                     {(() => {
-                      const items = parseComplaintItems(w.complaint)
-                      if (items.length <= 1) {
-                        return <p className="text-sm font-medium">{items[0] || w.complaint}</p>
+                      const entries = parseComplaintEntries(w.complaint)
+                      if (entries.length === 0) return null
+                      if (entries.length === 1 && entries[0].price <= 0) {
+                        return <p className="text-sm font-medium">{entries[0].name}</p>
                       }
                       return (
                         <ul className="space-y-1.5 rounded-xl bg-muted/35 p-2.5 border border-border/60">
-                          {items.map((item, idx) => (
-                            <li key={`${item}-${idx}`} className="flex items-start gap-2 text-xs font-medium text-foreground">
-                              <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full bg-primary/15 text-[9px] font-bold text-primary tabular-nums">
+                          {entries.map((item, idx) => (
+                            <li key={`${item.name}-${idx}`} className="flex items-center gap-2 text-xs font-medium text-foreground">
+                              <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-primary/15 text-[9px] font-bold text-primary tabular-nums">
                                 {idx + 1}
                               </span>
-                              <span className="leading-snug">{item}</span>
+                              <span className="flex-1 min-w-0 leading-snug break-words">{item.name}</span>
+                              {item.price > 0 && (
+                                <span className="shrink-0 font-mono font-semibold text-foreground/90">
+                                  {formatRupiah(item.price)}
+                                </span>
+                              )}
                             </li>
                           ))}
                         </ul>

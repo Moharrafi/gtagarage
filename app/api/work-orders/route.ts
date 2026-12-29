@@ -1,7 +1,34 @@
 import { NextResponse } from 'next/server'
 export const dynamic = 'force-dynamic';
 import { query } from '@/lib/db'
-import type { WorkOrder } from '@/lib/data'
+import { formatComplaintInline, type WorkOrder } from '@/lib/data'
+import { sendPushToAllSubscribers } from '@/lib/push-server'
+
+function safeJsonParse(raw: any): any {
+  if (!raw) return {}
+  if (typeof raw === 'object') return raw
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return {}
+  }
+}
+
+function buildWorkOrderPushText(
+  vehicleObj: any,
+  customerObj: any,
+  complaintRaw: string | undefined,
+  actorRaw?: string
+) {
+  const vehicleName = `${vehicleObj?.brand || ''} ${vehicleObj?.model || ''}`.trim() || 'Unit'
+  const plate = vehicleObj?.plate && vehicleObj.plate !== '-' ? ` (${vehicleObj.plate})` : ''
+  const customerName = customerObj?.name || 'Pelanggan'
+  const complaintInline = formatComplaintInline(complaintRaw)
+  const shortComplaint =
+    complaintInline.length > 70 ? `${complaintInline.slice(0, 67)}...` : complaintInline
+  const actor = typeof actorRaw === 'string' && actorRaw.trim() ? actorRaw.trim() : ''
+  return { vehicleName, plate, customerName, shortComplaint, actor }
+}
 
 let dbMigrated = false
 async function ensureDpColumns() {
@@ -69,6 +96,9 @@ export async function POST(req: Request) {
     const dpAmount = Number(body.dpAmount) || 0
     const dpMethod = dpAmount > 0 ? (body.dpMethod || 'Tunai') : null
 
+    const existingRes = await query('SELECT id FROM work_orders WHERE id = $1', [id])
+    const isNew = existingRes.rows.length === 0
+
     await query(
       `INSERT INTO work_orders (
          id, code, customer, vehicle, service, complaint, status, technician,
@@ -118,6 +148,33 @@ export async function POST(req: Request) {
       ]
     )
 
+    // Broadcast system push notification to all registered devices (awaited for serverless reliability)
+    try {
+      const { vehicleName, plate, customerName, shortComplaint, actor } = buildWorkOrderPushText(
+        body.vehicle,
+        body.customer,
+        body.complaint,
+        body.updatedBy
+      )
+      const service = body.service || 'Servis'
+      const bodyParts = [
+        `${vehicleName}${plate} · ${customerName}`,
+        service,
+        shortComplaint || null,
+        actor ? `Oleh: ${actor}` : null,
+      ].filter(Boolean)
+
+      await sendPushToAllSubscribers({
+        title: isNew ? `Pekerjaan Baru · ${code}` : `Pekerjaan Diperbarui · ${code}`,
+        body: bodyParts.join(' — '),
+        url: '/?tab=pekerjaan',
+        tag: `wo-${code}`,
+        sound: null,
+      })
+    } catch (pushErr) {
+      console.warn('[WebPush] Failed to broadcast new work order push:', pushErr)
+    }
+
     return NextResponse.json({ success: true, id, message: 'Work order saved to database.' })
   } catch (error: any) {
     console.error('Failed to save work order:', error)
@@ -141,12 +198,16 @@ export async function PUT(req: Request) {
     }
 
     const current = currentRes.rows[0]
-    const updatedCustomer = updates.customer !== undefined
-      ? JSON.stringify(updates.customer)
-      : (typeof current.customer === 'string' ? current.customer : JSON.stringify(current.customer || {}))
-    const updatedVehicle = updates.vehicle !== undefined
-      ? JSON.stringify(updates.vehicle)
-      : (typeof current.vehicle === 'string' ? current.vehicle : JSON.stringify(current.vehicle || {}))
+    const currentCustomerObj = safeJsonParse(current.customer)
+    const currentVehicleObj = safeJsonParse(current.vehicle)
+    const mergedCustomer = updates.customer !== undefined
+      ? { ...currentCustomerObj, ...safeJsonParse(updates.customer) }
+      : currentCustomerObj
+    const mergedVehicle = updates.vehicle !== undefined
+      ? { ...currentVehicleObj, ...safeJsonParse(updates.vehicle) }
+      : currentVehicleObj
+    const updatedCustomer = JSON.stringify(mergedCustomer)
+    const updatedVehicle = JSON.stringify(mergedVehicle)
     const updatedService = updates.service ?? current.service
     const updatedComplaint = updates.complaint ?? current.complaint
     const updatedStatus = updates.status ?? current.status
@@ -200,6 +261,45 @@ export async function PUT(req: Request) {
         id,
       ]
     )
+
+    // Broadcast system push notification to all registered devices on edit / status change
+    try {
+      const parsedVehicle = safeJsonParse(updatedVehicle)
+      const parsedCustomer = safeJsonParse(updatedCustomer)
+      const { vehicleName, plate, customerName, shortComplaint, actor } = buildWorkOrderPushText(
+        parsedVehicle,
+        parsedCustomer,
+        updatedComplaint,
+        updates.updatedBy
+      )
+
+      const woCode = current.code || id
+      const statusChanged = current.status !== updatedStatus
+      let title = `Pekerjaan Diedit · ${woCode}`
+      if (statusChanged) {
+        if (updatedStatus === 'Dikerjakan') title = `Mulai Dikerjakan · ${woCode}`
+        else if (updatedStatus === 'Siap Diambil') title = `Siap Diambil · ${woCode}`
+        else if (updatedStatus === 'Selesai') title = `Pekerjaan Selesai · ${woCode}`
+        else title = `Status Diperbarui · ${woCode}`
+      }
+
+      const bodyParts = [
+        `${vehicleName}${plate} · ${customerName}`,
+        `Status: ${updatedStatus}`,
+        shortComplaint || null,
+        actor ? `Oleh: ${actor}` : null,
+      ].filter(Boolean)
+
+      await sendPushToAllSubscribers({
+        title,
+        body: bodyParts.join(' — '),
+        url: '/?tab=pekerjaan',
+        tag: `wo-${woCode}`,
+        sound: null,
+      })
+    } catch (pushErr) {
+      console.warn('[WebPush] Failed to broadcast work order update push:', pushErr)
+    }
 
     return NextResponse.json({ success: true, message: 'Work order updated successfully.' })
   } catch (error: any) {

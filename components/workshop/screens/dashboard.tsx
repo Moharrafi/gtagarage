@@ -280,16 +280,16 @@ export function DashboardScreen({ onNavigate }: { onNavigate: (t: TabKey) => voi
         </Card>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-start">
-        <section className="rounded-2xl border border-blue-500/20 bg-gradient-to-b from-blue-500/[0.05] via-blue-500/[0.02] to-transparent dark:from-blue-500/[0.08] dark:via-blue-500/[0.02] p-3.5 md:p-4 space-y-3 shadow-2xs">
-          <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-blue-500/15">
+        <section className="rounded-2xl border-2 border-blue-500/45 bg-gradient-to-b from-blue-500/[0.14] via-blue-500/[0.06] to-blue-500/[0.03] dark:border-blue-400/40 dark:from-blue-500/[0.20] dark:via-blue-500/[0.10] dark:to-blue-500/[0.04] p-3.5 md:p-4 space-y-3 shadow-sm shadow-blue-500/10">
+          <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-blue-500/30 dark:border-blue-400/25">
             <div className="flex items-center gap-2 min-w-0">
-              <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-blue-500/15 text-blue-600 dark:text-blue-400">
+              <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white shadow-xs shadow-blue-600/30">
                 <Wrench className="size-3.5" aria-hidden="true" />
               </span>
               <div className="flex items-center gap-1.5 min-w-0">
-                <h2 className="truncate text-sm font-semibold text-foreground">Pekerjaan Aktif</h2>
+                <h2 className="truncate text-sm font-bold text-blue-950 dark:text-blue-100">Pekerjaan Aktif</h2>
                 {!isLoading && (
-                  <span className="rounded-full bg-blue-500/15 px-2 py-0.5 text-[10px] font-bold tabular-nums text-blue-700 dark:text-blue-300">
+                  <span className="rounded-full bg-blue-600/15 border border-blue-500/25 px-2 py-0.5 text-[10px] font-bold tabular-nums text-blue-800 dark:bg-blue-400/20 dark:text-blue-200">
                     {activeJobs.length}
                   </span>
                 )}
@@ -299,7 +299,7 @@ export function DashboardScreen({ onNavigate }: { onNavigate: (t: TabKey) => voi
               type="button"
               onClick={() => onNavigate("pekerjaan")}
               aria-label="Lihat semua daftar pekerjaan aktif"
-              className="flex shrink-0 items-center gap-0.5 text-xs font-medium text-primary hover:underline"
+              className="flex shrink-0 items-center gap-0.5 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:underline"
             >
               Lihat semua <ChevronRight className="size-3.5" aria-hidden="true" />
             </button>
@@ -359,16 +359,16 @@ export function DashboardScreen({ onNavigate }: { onNavigate: (t: TabKey) => voi
           </div>
         </section>
 
-        <section className="rounded-2xl border border-emerald-500/20 bg-gradient-to-b from-emerald-500/[0.05] via-emerald-500/[0.02] to-transparent dark:from-emerald-500/[0.08] dark:via-emerald-500/[0.02] p-3.5 md:p-4 space-y-3 shadow-2xs">
-          <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-emerald-500/15">
+        <section className="rounded-2xl border-2 border-emerald-500/45 bg-gradient-to-b from-emerald-500/[0.14] via-emerald-500/[0.06] to-emerald-500/[0.03] dark:border-emerald-400/40 dark:from-emerald-500/[0.20] dark:via-emerald-500/[0.10] dark:to-emerald-500/[0.04] p-3.5 md:p-4 space-y-3 shadow-sm shadow-emerald-500/10">
+          <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-emerald-500/30 dark:border-emerald-400/25">
             <div className="flex items-center gap-2 min-w-0">
-              <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+              <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white shadow-xs shadow-emerald-600/30">
                 <ReceiptText className="size-3.5" aria-hidden="true" />
               </span>
               <div className="flex items-center gap-1.5 min-w-0">
-                <h2 className="truncate text-sm font-semibold text-foreground">Invoice Terbaru</h2>
+                <h2 className="truncate text-sm font-bold text-emerald-950 dark:text-emerald-100">Invoice Terbaru</h2>
                 {!isLoading && (
-                  <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold tabular-nums text-emerald-700 dark:text-emerald-300">
+                  <span className="rounded-full bg-emerald-600/15 border border-emerald-500/25 px-2 py-0.5 text-[10px] font-bold tabular-nums text-emerald-800 dark:bg-emerald-400/20 dark:text-emerald-200">
                     {invoices.length}
                   </span>
                 )}
@@ -378,7 +378,7 @@ export function DashboardScreen({ onNavigate }: { onNavigate: (t: TabKey) => voi
               type="button"
               onClick={() => onNavigate("invoice")}
               aria-label="Lihat semua riwayat invoice"
-              className="flex shrink-0 items-center gap-0.5 text-xs font-medium text-primary hover:underline"
+              className="flex shrink-0 items-center gap-0.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:underline"
             >
               Lihat semua <ChevronRight className="size-3.5" aria-hidden="true" />
             </button>

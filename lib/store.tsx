@@ -1,9 +1,10 @@
 "use client"
 
-import { createContext, useContext, useState, useEffect, useCallback, useMemo, type ReactNode } from "react"
+import { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from "react"
 import {
   workOrders as seedWorkOrders,
   parts as seedParts,
+  parseComplaintEntries,
   technicians as defaultTechnicians,
   defaultServiceRates,
   defaultCategories,
@@ -415,17 +416,33 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
       workOrders.forEach((wo, idx) => {
         const existingIdx = updated.findIndex((inv) => inv.workOrderCode === wo.code || inv.id === `inv-${wo.id}`)
 
-        const laborItem = {
-          label: `Jasa ${wo.service}`,
-          qty: 1,
-          price: wo.laborCost || 0,
-        }
+        const complaintEntries = parseComplaintEntries(wo.complaint)
+        const pricedEntries = complaintEntries.filter((e) => e.price > 0)
+        const pricedEntriesSum = pricedEntries.reduce((s, e) => s + e.price, 0)
+        const useItemizedLabor = pricedEntries.length > 0 && pricedEntriesSum === (wo.laborCost || 0)
+
+        const laborItems = useItemizedLabor
+          ? pricedEntries.map((e) => ({
+              label: e.name,
+              qty: 1,
+              price: e.price,
+            }))
+          : [
+              {
+                label: `Jasa ${wo.service}`,
+                qty: 1,
+                price: wo.laborCost || 0,
+              },
+            ]
         const partItems = (wo.usedParts || []).map((p) => ({
           label: p.name,
           qty: p.qty,
           price: p.price,
         }))
-        const currentItems = laborItem.price > 0 || partItems.length === 0 ? [laborItem, ...partItems] : partItems
+        const currentItems =
+          useItemizedLabor
+            ? [...laborItems, ...partItems]
+            : (laborItems[0].price > 0 || partItems.length === 0 ? [...laborItems, ...partItems] : partItems)
         const rawTotal = currentItems.reduce((s, it) => s + it.qty * it.price, 0)
         const dpVal = (wo.hasDp && (wo.dpAmount || 0) > 0) ? Number(wo.dpAmount) : (Number(wo.dpAmount) || 0)
         const isDpPaid = dpVal > 0
@@ -712,16 +729,30 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
     }).catch((e) => console.error('Failed to delete category from DB', e))
   }, [])
 
+  const dispatchedWoIdsRef = useRef<Set<string>>(new Set())
+
+  const getActiveActorName = () => {
+    if (typeof window === "undefined") return undefined
+    try {
+      const saved = localStorage.getItem("bengkel_auth_user")
+      if (!saved) return undefined
+      const parsed = JSON.parse(saved)
+      return parsed?.name || parsed?.username || undefined
+    } catch {
+      return undefined
+    }
+  }
+
   const addWorkOrder = useCallback((input: WorkOrderInput) => {
+    const id = `wo-${Date.now()}`
     setWorkOrders((prev) => {
       const code = nextWorkOrderCode(prev)
       const now = new Date()
       const createdDate = input.createdAt ? new Date(input.createdAt) : now
       const finalCreatedAt = !isNaN(createdDate.getTime()) ? createdDate.toISOString() : now.toISOString()
-      const timeLabel = new Date(finalCreatedAt).toLocaleString("id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
       const dpVal = input.hasDp && (input.dpAmount || 0) > 0 ? Number(input.dpAmount) : 0
       const wo: WorkOrder = {
-        id: `wo-${Date.now()}`,
+        id,
         code,
         customer: {
           id: `c-${Date.now()}`,
@@ -751,20 +782,23 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
         dpMethod: dpVal > 0 ? (input.dpMethod || "Tunai") : undefined,
       }
 
-      addNotification({
-        type: "push",
-        title: "SPK Pengerjaan Baru",
-        body: `${code} ${input.brand} ${input.model} (${input.plate}) an. ${input.customerName} - ${input.service}${dpVal > 0 ? ` (DP: ${formatRupiah(dpVal)})` : ""}.`,
-        channel: input.technician || "Kasir",
-        status: "terkirim",
-        linkTab: "pekerjaan",
-      })
+      if (!dispatchedWoIdsRef.current.has(id)) {
+        dispatchedWoIdsRef.current.add(id)
+        addNotification({
+          type: "push",
+          title: "SPK Pengerjaan Baru",
+          body: `${code} ${input.brand} ${input.model} (${input.plate}) an. ${input.customerName} - ${input.service}${dpVal > 0 ? ` (DP: ${formatRupiah(dpVal)})` : ""}.`,
+          channel: input.technician || "Kasir",
+          status: "terkirim",
+          linkTab: "pekerjaan",
+        })
 
-      fetch('/api/work-orders', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(wo),
-      }).catch((e) => console.error('Failed to sync work order to DB', e))
+        fetch('/api/work-orders', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...wo, updatedBy: getActiveActorName() }),
+        }).catch((e) => console.error('Failed to sync work order to DB', e))
+      }
 
       return [wo, ...prev]
     })
@@ -815,10 +849,34 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
       return updatedList
     })
 
+    const dpValPut = input.hasDp && (input.dpAmount || 0) > 0 ? Number(input.dpAmount) : 0
     fetch('/api/work-orders', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, ...input, progress: progressForStatus(input.status) }),
+      body: JSON.stringify({
+        id,
+        customer: {
+          name: input.customerName,
+          phone: input.customerPhone,
+          initials: initials(input.customerName),
+        },
+        vehicle: {
+          plate: input.plate,
+          brand: input.brand,
+          model: input.model,
+        },
+        service: input.service,
+        complaint: input.complaint,
+        status: input.status,
+        technician: input.technician,
+        progress: progressForStatus(input.status),
+        laborCost: input.laborCost,
+        usedParts: input.usedParts,
+        createdAt: input.createdAt,
+        dpAmount: dpValPut,
+        dpMethod: dpValPut > 0 ? (input.dpMethod || "Tunai") : null,
+        updatedBy: getActiveActorName(),
+      }),
     }).catch((e) => console.error('Failed to update work order in DB', e))
   }, [addNotification])
 

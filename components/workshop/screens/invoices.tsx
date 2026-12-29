@@ -46,7 +46,7 @@ import {
   formatRupiah,
   invoiceTotal,
   invoiceSubtotal,
-  parseComplaintItems,
+  parseComplaintEntries,
   formatComplaintInline,
   type Invoice,
   type PaymentStatus,
@@ -128,7 +128,10 @@ function ThermalReceipt({ invoice, isPrint = false }: { invoice: Invoice; isPrin
   const workOrderNote = invoice.workOrderCode
     ? workOrders.find((w) => w.code === invoice.workOrderCode)?.complaint?.trim() || ""
     : ""
-  const workOrderNoteItems = parseComplaintItems(workOrderNote)
+  const workOrderNoteItems = parseComplaintEntries(workOrderNote)
+  const isItemizedInInvoice = workOrderNoteItems.some(
+    (e) => e.price > 0 && invoice.items.some((it) => it.label === e.name && it.price === e.price)
+  )
 
   const jasaItems = invoice.items.filter((it) => {
     const l = it.label.toLowerCase()
@@ -200,15 +203,20 @@ function ThermalReceipt({ invoice, isPrint = false }: { invoice: Invoice; isPrin
         <div className={cn("font-bold", isPrint ? "text-black" : "text-slate-900")}>
           Plat: {invoice.vehicle.plate}
         </div>
-        {workOrderNoteItems.length > 0 && (
+        {workOrderNoteItems.length > 0 && !isItemizedInInvoice && (
           <div className={cn("leading-snug", isPrint ? "text-black" : "text-slate-800")}>
             <span className="font-bold">Kerja:</span>{" "}
-            {workOrderNoteItems.length === 1 ? (
-              workOrderNoteItems[0]
+            {workOrderNoteItems.length === 1 && workOrderNoteItems[0].price <= 0 ? (
+              workOrderNoteItems[0].name
             ) : (
               <div className="pl-2 space-y-0.5 mt-0.5">
                 {workOrderNoteItems.map((item, idx) => (
-                  <div key={`${item}-${idx}`}>• {item}</div>
+                  <div key={`${item.name}-${idx}`} className="flex justify-between gap-2">
+                    <span>• {item.name}</span>
+                    {item.price > 0 && (
+                      <span className="shrink-0 font-medium">Rp {formatNumber(item.price)}</span>
+                    )}
+                  </div>
                 ))}
               </div>
             )}
@@ -1356,24 +1364,30 @@ export function InvoicesScreen() {
                     <span className="font-medium text-foreground">{active.workOrderCode}</span>
                   </div>
                   {active.workOrderCode && workOrderNoteByCode.get(active.workOrderCode) && (() => {
-                    const noteItems = parseComplaintItems(workOrderNoteByCode.get(active.workOrderCode))
+                    const noteItems = parseComplaintEntries(workOrderNoteByCode.get(active.workOrderCode))
+                    if (noteItems.length === 0) return null
                     return (
                       <div className="mt-2 pt-2 border-t border-border/70">
                         <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
                           Keterangan Pengerjaan
                         </p>
-                        {noteItems.length <= 1 ? (
+                        {noteItems.length === 1 && noteItems[0].price <= 0 ? (
                           <p className="mt-0.5 text-xs font-semibold text-foreground leading-relaxed">
-                            {noteItems[0]}
+                            {noteItems[0].name}
                           </p>
                         ) : (
                           <ul className="mt-1 space-y-1">
                             {noteItems.map((item, idx) => (
-                              <li key={`${item}-${idx}`} className="flex items-start gap-2 text-xs font-semibold text-foreground">
-                                <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full bg-primary/15 text-[9px] font-bold text-primary tabular-nums">
+                              <li key={`${item.name}-${idx}`} className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                                <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-primary/15 text-[9px] font-bold text-primary tabular-nums">
                                   {idx + 1}
                                 </span>
-                                <span className="leading-snug">{item}</span>
+                                <span className="flex-1 min-w-0 leading-snug break-words">{item.name}</span>
+                                {item.price > 0 && (
+                                  <span className="shrink-0 font-mono text-[11px] font-semibold text-foreground/85">
+                                    {formatRupiah(item.price)}
+                                  </span>
+                                )}
                               </li>
                             ))}
                           </ul>

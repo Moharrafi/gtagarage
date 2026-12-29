@@ -438,16 +438,50 @@ export function parseDigitsInput(raw: string): number {
   return Number.parseInt(digits, 10) || 0
 }
 
-export function parseComplaintItems(text?: string | null): string[] {
+export interface ComplaintItem {
+  name: string
+  price: number
+}
+
+export function parseComplaintEntries(text?: string | null): ComplaintItem[] {
   if (!text) return []
   return text
     .split(/\r?\n/)
     .map((line) => line.replace(/^\s*(?:[-•*]|\d+[.)])\s+/, "").trim())
     .filter(Boolean)
+    .map((line) => {
+      const pipeIdx = line.lastIndexOf("|")
+      if (pipeIdx !== -1) {
+        const left = line.slice(0, pipeIdx).trim()
+        const right = line.slice(pipeIdx + 1).trim()
+        const digits = right.replace(/\D/g, "")
+        if (left && digits && /^[\d.,\sRp]+$/i.test(right)) {
+          return { name: left, price: Number.parseInt(digits, 10) || 0 }
+        }
+      }
+      return { name: line, price: 0 }
+    })
+}
+
+export function serializeComplaintEntries(items: ComplaintItem[]): string {
+  return items
+    .map((it) => {
+      const name = it.name.trim()
+      if (!name) return ""
+      return it.price > 0 ? `${name} | ${Math.round(it.price)}` : name
+    })
+    .filter(Boolean)
+    .join("\n")
+}
+
+export function parseComplaintItems(text?: string | null): string[] {
+  return parseComplaintEntries(text).map((it) => it.name)
 }
 
 export function formatComplaintInline(text?: string | null): string {
-  return parseComplaintItems(text).join(", ")
+  return parseComplaintEntries(text)
+    .map((it) => it.name)
+    .join(", ")
 }
 
 export function invoiceSubtotal(inv: Invoice): number {

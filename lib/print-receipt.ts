@@ -1,6 +1,6 @@
 import type { Invoice, InvoiceItem } from "./data"
 import type { WorkshopProfile } from "./store"
-import { invoiceSubtotal, invoiceTotal, parseComplaintItems } from "./data"
+import { invoiceSubtotal, invoiceTotal, parseComplaintEntries } from "./data"
 
 function formatNumber(val: number): string {
   return new Intl.NumberFormat("id-ID").format(Math.round(val))
@@ -74,8 +74,12 @@ export function generateThermalReceiptHtml(
   options: { paperWidth?: "58mm" | "80mm"; complaint?: string } = {}
 ): string {
   const paperWidth = options.paperWidth || "80mm"
-  const complaintItems = parseComplaintItems(options.complaint)
-  const estimatedHeightMm = calculateReceiptHeightMm(invoice, paperWidth, complaintItems.length)
+  const complaintEntries = parseComplaintEntries(options.complaint)
+  const isItemizedInInvoice = complaintEntries.some(
+    (e) => e.price > 0 && invoice.items.some((it) => it.label === e.name && it.price === e.price)
+  )
+  const visibleComplaintEntries = isItemizedInInvoice ? [] : complaintEntries
+  const estimatedHeightMm = calculateReceiptHeightMm(invoice, paperWidth, visibleComplaintEntries.length)
   const contentWidth = paperWidth === "58mm" ? "52mm" : "74mm"
 
   const subtotal = invoiceSubtotal(invoice)
@@ -277,21 +281,23 @@ export function generateThermalReceiptHtml(
         <span class="font-bold">${escapeHtml(invoice.vehicle?.plate || "-")}</span>
       </div>
       ${
-        complaintItems.length === 1
+        visibleComplaintEntries.length === 1 && visibleComplaintEntries[0].price <= 0
           ? `
       <div class="row" style="align-items: flex-start; gap: 6px; margin-top: 2px;">
         <span style="flex-shrink: 0;">Kerja:</span>
-        <span class="font-bold" style="text-align: right; word-break: break-word;">${escapeHtml(complaintItems[0])}</span>
+        <span class="font-bold" style="text-align: right; word-break: break-word;">${escapeHtml(visibleComplaintEntries[0].name)}</span>
       </div>
       `
-          : complaintItems.length > 1
+          : visibleComplaintEntries.length > 0
           ? `
       <div style="margin-top: 3px;">
         <div>Kerja:</div>
-        ${complaintItems
+        ${visibleComplaintEntries
           .map(
             (item) =>
-              `<div class="font-bold" style="padding-left: 8px; word-break: break-word;">• ${escapeHtml(item)}</div>`
+              item.price > 0
+                ? `<div class="row" style="padding-left: 8px; gap: 6px;"><span style="word-break: break-word;">• ${escapeHtml(item.name)}</span><span class="font-bold" style="flex-shrink: 0;">Rp ${formatNumber(item.price)}</span></div>`
+                : `<div class="font-bold" style="padding-left: 8px; word-break: break-word;">• ${escapeHtml(item.name)}</div>`
           )
           .join("")}
       </div>
