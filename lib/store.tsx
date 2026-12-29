@@ -31,6 +31,8 @@ import {
   generatePartSKU,
 } from "@/lib/data"
 import { playCashInSound } from "@/lib/sound"
+import { syncApi } from "@/lib/sync"
+import { toast } from "@/components/workshop/toast"
 
 export type { ServiceRate, Technician }
 
@@ -150,9 +152,9 @@ interface WorkshopContextValue {
   updateProfile: (profile: Partial<WorkshopProfile>) => void
   midtransConfig: MidtransConfig
   updateMidtransConfig: (config: Partial<MidtransConfig>) => void
-  addWorkOrder: (input: WorkOrderInput) => void
-  updateWorkOrder: (id: string, input: WorkOrderInput) => void
-  deleteWorkOrder: (id: string) => void
+  addWorkOrder: (input: WorkOrderInput) => Promise<boolean>
+  updateWorkOrder: (id: string, input: WorkOrderInput) => Promise<boolean>
+  deleteWorkOrder: (id: string) => Promise<boolean>
   addPart: (input: PartInput) => void
   updatePart: (id: string, input: PartInput) => void
   deletePart: (id: string) => void
@@ -336,6 +338,12 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
     } catch {}
   }, [])
 
+  const hasBootstrappedRef = useRef(false)
+  const workOrdersRef = useRef<WorkOrder[]>([])
+  workOrdersRef.current = workOrders
+  const invoicesRef = useRef<Invoice[]>([])
+  invoicesRef.current = invoicesData
+
   // Load initial data from PostgreSQL Backend API via single consolidated bootstrap endpoint
   useEffect(() => {
     let isMounted = true;
@@ -348,6 +356,7 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
         if (!isMounted) return;
 
         if (bootstrapRes?.success && bootstrapRes?.data) {
+          hasBootstrappedRef.current = true;
           const {
             workOrders: bWorkOrders = [],
             invoices: bInvoices = [],
@@ -408,7 +417,14 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
 
   // Auto-sync workOrders to invoices (Without blindly marking as Lunas!)
   useEffect(() => {
-    if (workOrders.length === 0) return
+    if (isLoading || !hasBootstrappedRef.current || workOrders.length === 0) return
+
+    // Read-only accounts should never mutate invoices in PostgreSQL on load
+    try {
+      const savedUser = localStorage.getItem("bengkel_auth_user")
+      if (savedUser && JSON.parse(savedUser)?.role === "Mekanik") return
+    } catch {}
+
     setInvoicesData((prevInvoices) => {
       let updated = [...prevInvoices]
       let hasChanges = false
@@ -476,31 +492,42 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
           updated = [newInvoice, ...updated]
           hasChanges = true
 
-          fetch('/api/invoices', {
+          syncApi('/api/invoices', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(newInvoice),
-          }).catch((e) => console.error('Failed to sync new invoice to DB:', e))
+          }).then((r) => {
+            if (!r.ok) console.error('Failed to sync new invoice to DB:', r.error)
+          })
         } else {
           const existingInv = updated[existingIdx]
-          // If invoice is NOT yet marked fully Lunas, keep items & DP synchronized with work order
+          // If invoice is NOT yet marked fully Lunas, keep items, customer, vehicle, date & DP synchronized with work order
           if (existingInv.status !== "Lunas") {
             const createdDate = wo.createdAt ? new Date(wo.createdAt) : new Date()
             const expectedDateStr = createdDate.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" })
-            
+
             const currentPaid = isDpPaid ? dpVal : 0
+            const netTotal = Math.max(0, rawTotal - (existingInv.discountAmount || 0))
             const newStatus: PaymentStatus = currentPaid > 0
-              ? (rawTotal > 0 && currentPaid >= rawTotal ? "Lunas" : "Sebagian")
+              ? (netTotal > 0 && currentPaid >= netTotal ? "Lunas" : "Sebagian")
               : "Belum Bayar"
+
+            const woTs = wo.createdAt ? Date.parse(wo.createdAt) : NaN
+            const invTs = existingInv.createdAt ? Date.parse(existingInv.createdAt) : NaN
+            const createdDateDrifted = !isNaN(woTs) && !isNaN(invTs) && Math.abs(woTs - invTs) > 60000
 
             const hasItemChanges =
               JSON.stringify(existingInv.items) !== JSON.stringify(currentItems) ||
               existingInv.service !== wo.service ||
               existingInv.customer?.name !== wo.customer?.name ||
-              (wo.createdAt && existingInv.createdAt !== wo.createdAt) ||
+              (existingInv.customer?.phone || "") !== (wo.customer?.phone || "") ||
+              existingInv.vehicle?.brand !== wo.vehicle?.brand ||
+              existingInv.vehicle?.model !== wo.vehicle?.model ||
+              existingInv.vehicle?.plate !== wo.vehicle?.plate ||
+              existingInv.date !== expectedDateStr ||
+              createdDateDrifted ||
               existingInv.paidAmount !== currentPaid ||
               existingInv.status !== newStatus ||
-              (isDpPaid && existingInv.method !== wo.dpMethod)
+              (isDpPaid && existingInv.method !== (wo.dpMethod || "Tunai"))
 
             if (hasItemChanges) {
               const updatedInv: Invoice = {
@@ -519,11 +546,12 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
               updated[existingIdx] = updatedInv
               hasChanges = true
 
-              fetch('/api/invoices', {
+              syncApi('/api/invoices', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(updatedInv),
-              }).catch((e) => console.error('Failed to update invoice in DB:', e))
+              }).then((r) => {
+                if (!r.ok) console.error('Failed to update invoice in DB:', r.error)
+              })
             }
           }
         }
@@ -531,7 +559,7 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
 
       return hasChanges ? updated : prevInvoices
     })
-  }, [workOrders])
+  }, [workOrders, isLoading])
 
   useEffect(() => {
     try {
@@ -658,11 +686,12 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
       return next
     })
 
-    fetch('/api/settings', {
+    syncApi('/api/settings', {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ profile: patch }),
-    }).catch((e) => console.error('Failed to sync profile to DB', e))
+    }).then((r) => {
+      if (!r.ok) toast.error("Gagal Menyimpan Profil", r.error || "Perubahan profil gagal tersimpan ke database.")
+    })
   }, [])
 
   // Midtrans Payment Gateway Configuration
@@ -702,11 +731,12 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
       return next
     })
 
-    fetch('/api/settings', {
+    syncApi('/api/settings', {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ midtransConfig: patch }),
-    }).catch((e) => console.error('Failed to sync midtransConfig to DB', e))
+    }).then((r) => {
+      if (!r.ok) toast.error("Gagal Menyimpan Midtrans", r.error || "Konfigurasi Midtrans gagal tersimpan ke database.")
+    })
   }, [])
 
   const addCategory = useCallback((category: string) => {
@@ -714,22 +744,23 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
     if (!trimmed) return
     setCategories((prev) => (prev.some((c) => c.toLowerCase() === trimmed.toLowerCase()) ? prev : [trimmed, ...prev]))
 
-    fetch('/api/settings', {
+    syncApi('/api/settings', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'add-category', name: trimmed }),
-    }).catch((e) => console.error('Failed to sync category to DB', e))
+    }).then((r) => {
+      if (!r.ok) toast.error("Gagal Menyimpan Kategori", r.error || "Kategori gagal tersimpan ke database.")
+    })
   }, [])
 
   const deleteCategory = useCallback((category: string) => {
     setCategories((prev) => prev.filter((c) => c.toLowerCase() !== category.trim().toLowerCase()))
 
-    fetch(`/api/settings?category=${encodeURIComponent(category.trim())}`, {
+    syncApi(`/api/settings?category=${encodeURIComponent(category.trim())}`, {
       method: 'DELETE',
-    }).catch((e) => console.error('Failed to delete category from DB', e))
+    }).then((r) => {
+      if (!r.ok) toast.error("Gagal Menghapus Kategori", r.error || "Kategori gagal dihapus dari database.")
+    })
   }, [])
-
-  const dispatchedWoIdsRef = useRef<Set<string>>(new Set())
 
   const getActiveActorName = () => {
     if (typeof window === "undefined") return undefined
@@ -743,83 +774,75 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
     }
   }
 
-  const addWorkOrder = useCallback((input: WorkOrderInput) => {
+  const addWorkOrder = useCallback(async (input: WorkOrderInput): Promise<boolean> => {
     const id = `wo-${Date.now()}`
-    setWorkOrders((prev) => {
-      const code = nextWorkOrderCode(prev)
-      const now = new Date()
-      const createdDate = input.createdAt ? new Date(input.createdAt) : now
-      const finalCreatedAt = !isNaN(createdDate.getTime()) ? createdDate.toISOString() : now.toISOString()
-      const dpVal = input.hasDp && (input.dpAmount || 0) > 0 ? Number(input.dpAmount) : 0
-      const wo: WorkOrder = {
-        id,
-        code,
-        customer: {
-          id: `c-${Date.now()}`,
-          name: input.customerName,
-          phone: input.customerPhone,
-          initials: initials(input.customerName),
-        },
-        vehicle: {
-          id: `v-${Date.now()}`,
-          plate: input.plate,
-          brand: input.brand,
-          model: input.model,
-          year: now.getFullYear(),
-          color: "-",
-        },
-        service: input.service,
-        complaint: input.complaint,
-        status: input.status,
-        technician: input.technician,
-        progress: progressForStatus(input.status),
-        createdAt: finalCreatedAt,
-        estimatedDone: "Belum ditentukan",
-        laborCost: input.laborCost,
-        usedParts: input.usedParts || [],
-        hasDp: dpVal > 0,
-        dpAmount: dpVal,
-        dpMethod: dpVal > 0 ? (input.dpMethod || "Tunai") : undefined,
-      }
+    const code = nextWorkOrderCode(workOrdersRef.current)
+    const now = new Date()
+    const createdDate = input.createdAt ? new Date(input.createdAt) : now
+    const finalCreatedAt = !isNaN(createdDate.getTime()) ? createdDate.toISOString() : now.toISOString()
+    const dpVal = input.hasDp && (input.dpAmount || 0) > 0 ? Number(input.dpAmount) : 0
+    const wo: WorkOrder = {
+      id,
+      code,
+      customer: {
+        id: `c-${Date.now()}`,
+        name: input.customerName,
+        phone: input.customerPhone,
+        initials: initials(input.customerName),
+      },
+      vehicle: {
+        id: `v-${Date.now()}`,
+        plate: input.plate,
+        brand: input.brand,
+        model: input.model,
+        year: now.getFullYear(),
+        color: "-",
+      },
+      service: input.service,
+      complaint: input.complaint,
+      status: input.status,
+      technician: input.technician,
+      progress: progressForStatus(input.status),
+      createdAt: finalCreatedAt,
+      estimatedDone: "Belum ditentukan",
+      laborCost: input.laborCost,
+      usedParts: input.usedParts || [],
+      hasDp: dpVal > 0,
+      dpAmount: dpVal,
+      dpMethod: dpVal > 0 ? (input.dpMethod || "Tunai") : undefined,
+    }
 
-      if (!dispatchedWoIdsRef.current.has(id)) {
-        dispatchedWoIdsRef.current.add(id)
-        addNotification({
-          type: "push",
-          title: "SPK Pengerjaan Baru",
-          body: `${code} ${input.brand} ${input.model} (${input.plate}) an. ${input.customerName} - ${input.service}${dpVal > 0 ? ` (DP: ${formatRupiah(dpVal)})` : ""}.`,
-          channel: input.technician || "Kasir",
-          status: "terkirim",
-          linkTab: "pekerjaan",
-        })
+    setWorkOrders((prev) => [wo, ...prev])
 
-        fetch('/api/work-orders', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...wo, updatedBy: getActiveActorName() }),
-        }).catch((e) => console.error('Failed to sync work order to DB', e))
-      }
-
-      return [wo, ...prev]
+    const res = await syncApi('/api/work-orders', {
+      method: 'POST',
+      body: JSON.stringify({ ...wo, updatedBy: getActiveActorName() }),
     })
+
+    if (!res.ok) {
+      setWorkOrders((prev) => prev.filter((item) => item.id !== id))
+      toast.error("Gagal Menyimpan ke Database", res.error || "Periksa koneksi internet Anda lalu coba simpan kembali.")
+      return false
+    }
+
+    addNotification({
+      type: "push",
+      title: "SPK Pengerjaan Baru",
+      body: `${code} ${input.brand} ${input.model} (${input.plate}) an. ${input.customerName} - ${input.service}${dpVal > 0 ? ` (DP: ${formatRupiah(dpVal)})` : ""}.`,
+      channel: input.technician || "Kasir",
+      status: "terkirim",
+      linkTab: "pekerjaan",
+    })
+
+    return true
   }, [addNotification])
 
-  const updateWorkOrder = useCallback((id: string, input: WorkOrderInput) => {
-    setWorkOrders((prev) => {
-      const target = prev.find((w) => w.id === id)
-      if (target && target.status !== "Siap Diambil" && input.status === "Siap Diambil") {
-        addNotification({
-          type: "push",
-          title: "Kendaraan Siap Diambil",
-          body: `${input.brand} ${input.model} (${input.plate}) pengerjaan selesai, siap diserahkan ke ${input.customerName}.`,
-          channel: input.technician || "Mekanik",
-          status: "terkirim",
-          linkTab: "pekerjaan",
-        })
-      }
+  const updateWorkOrder = useCallback(async (id: string, input: WorkOrderInput): Promise<boolean> => {
+    const previousTarget = workOrdersRef.current.find((w) => w.id === id)
+    const dpVal = input.hasDp && (input.dpAmount || 0) > 0 ? Number(input.dpAmount) : 0
 
-      const dpVal = input.hasDp && (input.dpAmount || 0) > 0 ? Number(input.dpAmount) : 0
-      const updatedList = prev.map((w) =>
+    setWorkOrders((prev) =>
+      prev.map((w) =>
         w.id === id
           ? {
               ...w,
@@ -838,21 +861,16 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
               hasDp: dpVal > 0,
               dpAmount: dpVal,
               dpMethod: dpVal > 0 ? (input.dpMethod || "Tunai") : undefined,
-              // Track completion timestamp
-              completedAt: (input.status === "Selesai" || input.status === "Siap Diambil") && !w.completedAt
-                ? new Date().toISOString()
-                : w.completedAt,
+              completedAt: (input.status === "Selesai" || input.status === "Siap Diambil")
+                ? (w.completedAt || new Date().toISOString())
+                : undefined,
             }
           : w,
       )
+    )
 
-      return updatedList
-    })
-
-    const dpValPut = input.hasDp && (input.dpAmount || 0) > 0 ? Number(input.dpAmount) : 0
-    fetch('/api/work-orders', {
+    const res = await syncApi('/api/work-orders', {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         id,
         customer: {
@@ -873,19 +891,71 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
         laborCost: input.laborCost,
         usedParts: input.usedParts,
         createdAt: input.createdAt,
-        dpAmount: dpValPut,
-        dpMethod: dpValPut > 0 ? (input.dpMethod || "Tunai") : null,
+        dpAmount: dpVal,
+        dpMethod: dpVal > 0 ? (input.dpMethod || "Tunai") : null,
         updatedBy: getActiveActorName(),
       }),
-    }).catch((e) => console.error('Failed to update work order in DB', e))
+    })
+
+    if (!res.ok) {
+      if (previousTarget) {
+        setWorkOrders((prev) => prev.map((w) => (w.id === id ? previousTarget : w)))
+      }
+      toast.error("Gagal Menyimpan Perubahan", res.error || "Perubahan gagal tersimpan ke database. Silakan coba lagi.")
+      return false
+    }
+
+    if (previousTarget && previousTarget.status !== "Siap Diambil" && input.status === "Siap Diambil") {
+      addNotification({
+        type: "push",
+        title: "Kendaraan Siap Diambil",
+        body: `${input.brand} ${input.model} (${input.plate}) pengerjaan selesai, siap diserahkan ke ${input.customerName}.`,
+        channel: input.technician || "Mekanik",
+        status: "terkirim",
+        linkTab: "pekerjaan",
+      })
+    }
+
+    return true
   }, [addNotification])
 
-  const deleteWorkOrder = useCallback((id: string) => {
-    setWorkOrders((prev) => prev.filter((w) => w.id !== id))
+  const deleteWorkOrder = useCallback(async (id: string): Promise<boolean> => {
+    const targetWo = workOrdersRef.current.find((w) => w.id === id)
+    const linkedUnpaidInvs = invoicesRef.current.filter(
+      (inv) =>
+        inv.status !== "Lunas" &&
+        (inv.id === `inv-${id}` || (targetWo && inv.workOrderCode === targetWo.code))
+    )
 
-    fetch(`/api/work-orders?id=${id}`, {
+    setWorkOrders((prev) => prev.filter((w) => w.id !== id))
+    if (linkedUnpaidInvs.length > 0) {
+      const unpaidIds = new Set(linkedUnpaidInvs.map((i) => i.id))
+      setInvoicesData((prev) => prev.filter((inv) => !unpaidIds.has(inv.id)))
+    }
+
+    const res = await syncApi(`/api/work-orders?id=${encodeURIComponent(id)}`, {
       method: 'DELETE',
-    }).catch((e) => console.error('Failed to delete work order from DB', e))
+    })
+
+    if (!res.ok) {
+      if (targetWo) {
+        setWorkOrders((prev) => [targetWo, ...prev])
+      }
+      if (linkedUnpaidInvs.length > 0) {
+        setInvoicesData((prev) => [...linkedUnpaidInvs, ...prev])
+      }
+      toast.error("Gagal Menghapus Pekerjaan", res.error || "Gagal menghapus data di database.")
+      return false
+    }
+
+    // Clean up any linked unpaid invoice from PostgreSQL as well
+    for (const inv of linkedUnpaidInvs) {
+      syncApi(`/api/invoices?id=${encodeURIComponent(inv.id)}`, { method: 'DELETE' }).then((r) => {
+        if (!r.ok) console.error('Failed to clean up orphan invoice:', r.error)
+      })
+    }
+
+    return true
   }, [])
 
   const payInvoiceDirect = useCallback(
@@ -919,14 +989,17 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
         prev.map((i) => (i.id === targetInv.id ? updatedInvoice : i))
       )
 
-      try {
-        await fetch('/api/invoices', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(updatedInvoice),
-        })
-      } catch (e) {
-        console.error('Failed to save paid invoice to DB:', e)
+      const saveRes = await syncApi('/api/invoices', {
+        method: 'POST',
+        body: JSON.stringify(updatedInvoice),
+      })
+
+      if (!saveRes.ok) {
+        setInvoicesData((prev) =>
+          prev.map((i) => (i.id === targetInv.id ? targetInv : i))
+        )
+        toast.error("Gagal Menyimpan Pembayaran", saveRes.error || "Pembayaran gagal tersimpan ke database.")
+        return false
       }
 
       playCashInSound()
@@ -943,7 +1016,7 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
       if (targetInv.workOrderCode) {
         const matchingWo = workOrders.find((w) => w.code === targetInv.workOrderCode)
         if (matchingWo && matchingWo.status !== "Selesai") {
-          updateWorkOrder(matchingWo.id, {
+          await updateWorkOrder(matchingWo.id, {
             customerName: matchingWo.customer.name,
             customerPhone: matchingWo.customer.phone,
             plate: matchingWo.vehicle.plate,
@@ -955,6 +1028,10 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
             laborCost: matchingWo.laborCost,
             status: "Selesai",
             usedParts: matchingWo.usedParts,
+            createdAt: matchingWo.createdAt,
+            hasDp: matchingWo.hasDp,
+            dpAmount: matchingWo.dpAmount,
+            dpMethod: matchingWo.dpMethod,
           })
         }
       }
@@ -1001,11 +1078,12 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
       })
     }
 
-    fetch('/api/inventory', {
+    syncApi('/api/inventory', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(newPart),
-    }).catch((e) => console.error('Failed to sync part to DB', e))
+    }).then((r) => {
+      if (!r.ok) toast.error("Gagal Menyimpan Suku Cadang", r.error || "Item gagal tersimpan ke database.")
+    })
   }, [])
 
   const updatePart = useCallback((id: string, input: PartInput) => {
@@ -1015,25 +1093,29 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
     }
     setParts((prev) => prev.map((p) => (p.id === id ? { ...p, ...input } : p)))
 
-    fetch('/api/inventory', {
+    syncApi('/api/inventory', {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id, ...input }),
-    }).catch((e) => console.error('Failed to update part in DB', e))
+    }).then((r) => {
+      if (!r.ok) toast.error("Gagal Memperbarui Suku Cadang", r.error || "Perubahan gagal tersimpan ke database.")
+    })
   }, [])
 
   const deletePart = useCallback((id: string) => {
     setParts((prev) => prev.filter((p) => p.id !== id))
 
-    fetch(`/api/inventory?id=${id}`, {
+    syncApi(`/api/inventory?id=${encodeURIComponent(id)}`, {
       method: 'DELETE',
-    }).catch((e) => console.error('Failed to delete part from DB', e))
+    }).then((r) => {
+      if (!r.ok) toast.error("Gagal Menghapus Suku Cadang", r.error || "Item gagal dihapus dari database.")
+    })
   }, [])
 
   const stockIn = useCallback(
     (id: string, qty: number, unitCost?: number, unit?: string, notes?: string, date?: string) => {
       const cost = unitCost ?? 0
       const logDate = date ? new Date(date).toISOString() : new Date().toISOString()
+      const logId = `sil-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
       setParts((prev) => {
         const part = prev.find((p) => p.id === id)
         if (part) {
@@ -1062,7 +1144,7 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
         setStockInLogs((prev) => {
           const found = parts.find((p) => p.id === id)
           const newLog: StockInLog = {
-            id: `sil-${Date.now()}`,
+            id: logId,
             partId: id,
             partName: found ? found.name : "Barang",
             category: found ? found.category : "Lainnya",
@@ -1077,11 +1159,12 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
         })
       }
 
-      fetch('/api/inventory', {
+      syncApi('/api/inventory', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'stock-in', id, qty, unitCost: cost, unit, notes, date: logDate }),
-      }).catch((e) => console.error('Failed to sync stockIn to DB', e))
+        body: JSON.stringify({ action: 'stock-in', logId, id, qty, unitCost: cost, unit, notes, date: logDate }),
+      }).then((r) => {
+        if (!r.ok) toast.error("Gagal Menyimpan Restok", r.error || "Stok gagal tersimpan ke database.")
+      })
     },
     [addNotification, parts]
   )
@@ -1158,26 +1241,26 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
         linkTab: "stok",
       })
 
-      try {
-        await fetch('/api/inventory', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'record-expense',
-            name: cleanName,
-            category: cleanCategory,
-            qty: input.qty,
-            unit: input.unit,
-            unitCost: input.unitCost,
-            totalCost: totalCost,
-            date: targetDate,
-            notes: input.notes,
-            addToInventory: input.addToInventory !== false,
-            partId: targetPartId,
-          }),
-        })
-      } catch (err) {
-        console.error('Failed to sync recorded expense to DB', err)
+      const res = await syncApi('/api/inventory', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'record-expense',
+          id: logId,
+          name: cleanName,
+          category: cleanCategory,
+          qty: input.qty,
+          unit: input.unit,
+          unitCost: input.unitCost,
+          totalCost: totalCost,
+          date: targetDate,
+          notes: input.notes,
+          addToInventory: input.addToInventory !== false,
+          partId: targetPartId,
+        }),
+      })
+      if (!res.ok) {
+        setStockInLogs((prev) => prev.filter((l) => l.id !== logId))
+        toast.error("Gagal Menyimpan Belanja", res.error || "Pengeluaran gagal tersimpan ke database.")
       }
     },
     [parts, addNotification]
@@ -1188,18 +1271,16 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
       setStockInLogs((prev) =>
         prev.map((log) => (log.id === logId ? { ...log, ...updates } : log))
       )
-      try {
-        await fetch('/api/inventory', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            type: 'stock-in-log',
-            logId,
-            ...updates,
-          }),
-        })
-      } catch (err) {
-        console.error('Failed to update stock in log in DB:', err)
+      const res = await syncApi('/api/inventory', {
+        method: 'PUT',
+        body: JSON.stringify({
+          type: 'stock-in-log',
+          logId,
+          ...updates,
+        }),
+      })
+      if (!res.ok) {
+        toast.error("Gagal Memperbarui Belanja", res.error || "Perubahan catatan belanja gagal tersimpan ke database.")
       }
     },
     []
@@ -1207,25 +1288,24 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
 
   const deleteStockInLog = useCallback(async (logId: string) => {
     setStockInLogs((prev) => prev.filter((l) => l.id !== logId))
-    try {
-      await fetch(`/api/inventory?logId=${logId}`, { method: 'DELETE' })
-    } catch (err) {
-      console.error('Failed to delete stock in log:', err)
+    const res = await syncApi(`/api/inventory?logId=${encodeURIComponent(logId)}`, { method: 'DELETE' })
+    if (!res.ok) {
+      toast.error("Gagal Menghapus Belanja", res.error || "Catatan belanja gagal dihapus dari database.")
     }
   }, [])
 
   const deleteStockOutLog = useCallback(async (outLogId: string) => {
     setStockOutLogs((prev) => prev.filter((l) => l.id !== outLogId))
-    try {
-      await fetch(`/api/inventory?outLogId=${outLogId}`, { method: 'DELETE' })
-    } catch (err) {
-      console.error('Failed to delete stock out log:', err)
+    const res = await syncApi(`/api/inventory?outLogId=${encodeURIComponent(outLogId)}`, { method: 'DELETE' })
+    if (!res.ok) {
+      toast.error("Gagal Menghapus Riwayat", res.error || "Riwayat gagal dihapus dari database.")
     }
   }, [])
 
   const stockOut = useCallback(
     (id: string, qty: number, reason?: string) => {
       const logReason = reason?.trim() || "Pemakaian Operasional"
+      const outLogId = `sol-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
       setParts((prev) => {
         const part = prev.find((p) => p.id === id)
         if (part) {
@@ -1247,7 +1327,7 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
         setStockOutLogs((prev) => {
           const found = parts.find((p) => p.id === id)
           const newLog: StockOutLog = {
-            id: `sol-${Date.now()}`,
+            id: outLogId,
             partId: id,
             partName: found ? found.name : "Barang",
             category: found ? found.category : "Lainnya",
@@ -1259,11 +1339,12 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
         })
       }
 
-      fetch('/api/inventory', {
+      syncApi('/api/inventory', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'stock-out', id, qty, reason: logReason }),
-      }).catch((e) => console.error('Failed to sync stockOut to DB', e))
+        body: JSON.stringify({ action: 'stock-out', id, logId: outLogId, qty, reason: logReason }),
+      }).then((r) => {
+        if (!r.ok) toast.error("Gagal Mencatat Pemakaian", r.error || "Pemakaian gagal tersimpan ke database.")
+      })
     },
     [addNotification, parts]
   )
@@ -1272,21 +1353,23 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
     const newRate = { id: `sr-${Date.now()}`, ...input }
     setServiceRates((prev) => [newRate, ...prev])
 
-    fetch('/api/service-rates', {
+    syncApi('/api/service-rates', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(newRate),
-    }).catch((e) => console.error('Failed to sync service rate to DB', e))
+    }).then((r) => {
+      if (!r.ok) toast.error("Gagal Menyimpan Tarif", r.error || "Tarif gagal tersimpan ke database.")
+    })
   }, [])
 
   const updateServiceRate = useCallback((id: string, input: ServiceRateInput) => {
     setServiceRates((prev) => prev.map((r) => (r.id === id ? { ...r, ...input } : r)))
 
-    fetch('/api/service-rates', {
+    syncApi('/api/service-rates', {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id, ...input }),
-    }).catch((e) => console.error('Failed to update service rate in DB', e))
+    }).then((r) => {
+      if (!r.ok) toast.error("Gagal Memperbarui Tarif", r.error || "Tarif gagal diperbarui di database.")
+    })
   }, [])
 
   const [vouchers, setVouchers] = useState<Voucher[]>([])
@@ -1328,11 +1411,12 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
       return next
     })
 
-    fetch('/api/vouchers', {
+    syncApi('/api/vouchers', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(newVoucher),
-    }).catch((e) => console.error('Failed to sync voucher to DB', e))
+    }).then((r) => {
+      if (!r.ok) toast.error("Gagal Menyimpan Voucher", r.error || "Voucher gagal tersimpan ke database.")
+    })
   }, [])
 
   const updateVoucher = useCallback((id: string, patch: Partial<Voucher>) => {
@@ -1346,11 +1430,12 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
       return next
     })
 
-    fetch('/api/vouchers', {
+    syncApi('/api/vouchers', {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id, ...patch }),
-    }).catch((e) => console.error('Failed to update voucher in DB', e))
+    }).then((r) => {
+      if (!r.ok) toast.error("Gagal Memperbarui Voucher", r.error || "Perubahan voucher gagal tersimpan ke database.")
+    })
   }, [])
 
   const deleteVoucher = useCallback((id: string) => {
@@ -1362,7 +1447,9 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
       return next
     })
 
-    fetch(`/api/vouchers?id=${id}`, { method: 'DELETE' }).catch((e) => console.error('Failed to delete voucher from DB', e))
+    syncApi(`/api/vouchers?id=${encodeURIComponent(id)}`, { method: 'DELETE' }).then((r) => {
+      if (!r.ok) toast.error("Gagal Menghapus Voucher", r.error || "Voucher gagal dihapus dari database.")
+    })
   }, [])
 
   const toggleVoucherStatus = useCallback((id: string) => {
@@ -1374,17 +1461,20 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
       return next
     })
 
-    fetch('/api/vouchers', {
+    syncApi('/api/vouchers', {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id, action: 'toggle' }),
-    }).catch((e) => console.error('Failed to toggle voucher in DB', e))
+    }).then((r) => {
+      if (!r.ok) toast.error("Gagal Mengubah Status Voucher", r.error || "Status voucher gagal tersimpan ke database.")
+    })
   }, [])
 
   const deleteServiceRate = useCallback((id: string) => {
     setServiceRates((prev) => prev.filter((r) => r.id !== id))
 
-    fetch(`/api/service-rates?id=${id}`, { method: 'DELETE' }).catch((e) => console.error('Failed to delete service rate from DB', e))
+    syncApi(`/api/service-rates?id=${encodeURIComponent(id)}`, { method: 'DELETE' }).then((r) => {
+      if (!r.ok) toast.error("Gagal Menghapus Tarif", r.error || "Tarif gagal dihapus dari database.")
+    })
   }, [])
 
   // Dismissible Tips State
@@ -1464,11 +1554,12 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
       return next
     })
 
-    fetch('/api/technicians', {
+    syncApi('/api/technicians', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(newTech),
-    }).catch((e) => console.error('Failed to sync technician to DB', e))
+    }).then((r) => {
+      if (!r.ok) toast.error("Gagal Menyimpan Teknisi", r.error || "Teknisi gagal tersimpan ke database.")
+    })
   }, [])
 
   const updateTechnician = useCallback((id: string, patch: Partial<TechnicianInput>) => {
@@ -1489,11 +1580,12 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
       return next
     })
 
-    fetch('/api/technicians', {
+    syncApi('/api/technicians', {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id, ...patch }),
-    }).catch((e) => console.error('Failed to update technician in DB', e))
+    }).then((r) => {
+      if (!r.ok) toast.error("Gagal Memperbarui Teknisi", r.error || "Perubahan teknisi gagal tersimpan ke database.")
+    })
   }, [])
 
   const deleteTechnician = useCallback((id: string) => {
@@ -1505,7 +1597,9 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
       return next
     })
 
-    fetch(`/api/technicians?id=${id}`, { method: 'DELETE' }).catch((e) => console.error('Failed to delete technician from DB', e))
+    syncApi(`/api/technicians?id=${encodeURIComponent(id)}`, { method: 'DELETE' }).then((r) => {
+      if (!r.ok) toast.error("Gagal Menghapus Teknisi", r.error || "Teknisi gagal dihapus dari database.")
+    })
   }, [])
 
   // Authentication & Role-Based Access Control State

@@ -484,6 +484,19 @@ export function formatComplaintInline(text?: string | null): string {
     .join(", ")
 }
 
+export function hasRealPlate(plate?: string | null): boolean {
+  const clean = (plate || "").trim()
+  return Boolean(clean && clean !== "-")
+}
+
+export function formatVehicleLabel(vehicle?: Partial<Vehicle> | null): string {
+  if (!vehicle) return "-"
+  const name = [vehicle.brand, vehicle.model].map((s) => (s || "").trim()).filter(Boolean).join(" ")
+  const plate = hasRealPlate(vehicle.plate) ? (vehicle.plate || "").trim() : ""
+  if (name && plate) return `${name} (${plate})`
+  return name || plate || "-"
+}
+
 export function invoiceSubtotal(inv: Invoice): number {
   return inv.items.reduce((sum, it) => sum + it.qty * it.price, 0)
 }

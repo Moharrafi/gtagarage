@@ -1,6 +1,6 @@
 import type { Invoice, InvoiceItem } from "./data"
 import type { WorkshopProfile } from "./store"
-import { invoiceSubtotal, invoiceTotal, parseComplaintEntries } from "./data"
+import { invoiceSubtotal, invoiceTotal, parseComplaintEntries, hasRealPlate } from "./data"
 
 function formatNumber(val: number): string {
   return new Intl.NumberFormat("id-ID").format(Math.round(val))
@@ -276,10 +276,16 @@ export function generateThermalReceiptHtml(
         <span>Kendaraan:</span>
         <span>${escapeHtml(`${invoice.vehicle?.brand || ""} ${invoice.vehicle?.model || ""}`.trim() || "-")}</span>
       </div>
+      ${
+        hasRealPlate(invoice.vehicle?.plate)
+          ? `
       <div class="row">
         <span>Nomor Polisi:</span>
-        <span class="font-bold">${escapeHtml(invoice.vehicle?.plate || "-")}</span>
+        <span class="font-bold">${escapeHtml(invoice.vehicle?.plate)}</span>
       </div>
+      `
+          : ""
+      }
       ${
         visibleComplaintEntries.length === 1 && visibleComplaintEntries[0].price <= 0
           ? `

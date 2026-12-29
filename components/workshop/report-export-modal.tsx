@@ -54,7 +54,14 @@ export function ReportExportModal({ open, onClose, monthlyReport, serviceBreakdo
         const paid = inv.paidAmount || 0
         const remaining = Math.max(0, total - paid)
         const vehicleDesc = inv.vehicle
-          ? [inv.vehicle.brand, inv.vehicle.model, inv.vehicle.plate].filter(Boolean).join(" - ")
+          ? [
+              inv.vehicle.brand,
+              inv.vehicle.model,
+              inv.vehicle.plate && inv.vehicle.plate.trim() !== "-" ? inv.vehicle.plate : "",
+            ]
+              .map((s) => (s || "").trim())
+              .filter(Boolean)
+              .join(" - ") || "-"
           : "-"
         return {
           number: inv.number,

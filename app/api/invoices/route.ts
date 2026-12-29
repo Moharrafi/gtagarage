@@ -42,6 +42,10 @@ export async function POST(req: Request) {
   try {
     const inv: Invoice = await req.json()
     const id = inv.id || `inv-${Date.now()}`
+    const parsedCreatedAt =
+      inv.createdAt && !isNaN(new Date(inv.createdAt).getTime())
+        ? new Date(inv.createdAt)
+        : new Date()
 
     await query(
       `INSERT INTO invoices (
@@ -51,7 +55,7 @@ export async function POST(req: Request) {
        ) VALUES (
          $1, $2, $3, $4, $5, $6, $7, $8,
          $9, $10, $11, $12, $13, $14,
-         $15, $16, $17, $18, NOW(), NOW()
+         $15, $16, $17, $18, $19, NOW()
        )
        ON CONFLICT (id) DO UPDATE SET
          number = EXCLUDED.number,
@@ -71,6 +75,7 @@ export async function POST(req: Request) {
          payment_ref = EXCLUDED.payment_ref,
          paid_at = EXCLUDED.paid_at,
          bank_name = EXCLUDED.bank_name,
+         created_at = COALESCE(EXCLUDED.created_at, invoices.created_at),
          updated_at = NOW()`,
       [
         id,
@@ -91,6 +96,7 @@ export async function POST(req: Request) {
         inv.paymentRef || null,
         inv.paidAt || null,
         inv.bankName || null,
+        parsedCreatedAt,
       ]
     )
 

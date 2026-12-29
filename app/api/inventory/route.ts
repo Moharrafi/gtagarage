@@ -100,7 +100,7 @@ export async function POST(req: Request) {
 
     // Handle dedicated record-expense action
     if (body.action === 'record-expense') {
-      const { name, category, qty, unit, unitCost, totalCost, date, notes, addToInventory, partId } = body
+      const { id: requestedLogId, name, category, qty, unit, unitCost, totalCost, date, notes, addToInventory, partId } = body
       if (!name || !qty) {
         return NextResponse.json({ success: false, message: 'Nama bahan dan jumlah qty wajib diisi.' }, { status: 400 })
       }
@@ -159,10 +159,11 @@ export async function POST(req: Request) {
         }
       }
 
-      const logId = `sil-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+      const logId = requestedLogId || `sil-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
       await query(
         `INSERT INTO stock_in_logs (id, part_id, part_name, category, qty, unit_cost, total_cost, unit, notes, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         ON CONFLICT (id) DO NOTHING`,
         [
           logId,
           targetPartId || `exp-${Date.now()}`,
@@ -211,11 +212,12 @@ export async function POST(req: Request) {
 
       // Record stock inflow log in PostgreSQL
       if (part) {
-        const logId = `inflow-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+        const logId = body.logId || `inflow-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
         try {
           await query(
             `INSERT INTO stock_in_logs (id, part_id, part_name, category, qty, unit_cost, total_cost, unit, notes, created_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+             ON CONFLICT (id) DO NOTHING`,
             [
               logId,
               id,
@@ -239,7 +241,7 @@ export async function POST(req: Request) {
 
     // Handle stock-out action (recording Material Usage / Pemakaian Operasional / Barang Keluar)
     if (body.action === 'stock-out') {
-      const { id, qty, reason } = body
+      const { id, logId: requestedOutLogId, qty, reason } = body
       if (!id || !qty) {
         return NextResponse.json({ success: false, message: 'Missing id or qty' }, { status: 400 })
       }
@@ -253,11 +255,12 @@ export async function POST(req: Request) {
 
       await query('UPDATE parts SET stock = GREATEST(0, stock - $1), updated_at = NOW() WHERE id = $2', [qty, id])
 
-      const logId = `outflow-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+      const logId = requestedOutLogId || `outflow-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
       try {
         await query(
           `INSERT INTO stock_out_logs (id, part_id, part_name, category, qty, reason, created_at)
-           VALUES ($1, $2, $3, $4, $5, $6, NOW())`,
+           VALUES ($1, $2, $3, $4, $5, $6, NOW())
+           ON CONFLICT (id) DO NOTHING`,
           [logId, id, part.name, part.category, qty, logReason]
         )
       } catch (err) {

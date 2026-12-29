@@ -31,6 +31,7 @@ import {
   formatRupiah,
   invoiceTotal,
   formatComplaintInline,
+  hasRealPlate,
 } from "@/lib/data"
 import { getDashboardStats } from "@/lib/analytics"
 import type { TabKey } from "@/components/workshop/bottom-nav"
@@ -333,7 +334,7 @@ export function DashboardScreen({ onNavigate }: { onNavigate: (t: TabKey) => voi
                         <span className="shrink-0 text-xs text-muted-foreground">{w.code}</span>
                       </div>
                       <p className="truncate text-xs text-muted-foreground">
-                        {w.vehicle.plate} · {w.customer.name}
+                        {hasRealPlate(w.vehicle.plate) ? `${w.vehicle.plate} · ${w.customer.name}` : w.customer.name}
                       </p>
                     </div>
                   </div>

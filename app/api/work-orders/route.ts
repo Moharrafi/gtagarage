@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server'
+import { NextResponse, after } from 'next/server'
 export const dynamic = 'force-dynamic';
 import { query } from '@/lib/db'
 import { formatComplaintInline, type WorkOrder } from '@/lib/data'
@@ -148,32 +148,39 @@ export async function POST(req: Request) {
       ]
     )
 
-    // Broadcast system push notification to all registered devices (awaited for serverless reliability)
-    try {
-      const { vehicleName, plate, customerName, shortComplaint, actor } = buildWorkOrderPushText(
-        body.vehicle,
-        body.customer,
-        body.complaint,
-        body.updatedBy
-      )
-      const service = body.service || 'Servis'
-      const bodyParts = [
-        `${vehicleName}${plate} · ${customerName}`,
-        service,
-        shortComplaint || null,
-        actor ? `Oleh: ${actor}` : null,
-      ].filter(Boolean)
+    // Broadcast system push notification in background after sending DB confirmation response
+    const pushVehicle = body.vehicle
+    const pushCustomer = body.customer
+    const pushComplaint = body.complaint
+    const pushUpdatedBy = body.updatedBy
+    const pushService = body.service || 'Servis'
 
-      await sendPushToAllSubscribers({
-        title: isNew ? `Pekerjaan Baru · ${code}` : `Pekerjaan Diperbarui · ${code}`,
-        body: bodyParts.join(' — '),
-        url: '/?tab=pekerjaan',
-        tag: `wo-${code}`,
-        sound: null,
-      })
-    } catch (pushErr) {
-      console.warn('[WebPush] Failed to broadcast new work order push:', pushErr)
-    }
+    after(async () => {
+      try {
+        const { vehicleName, plate, customerName, shortComplaint, actor } = buildWorkOrderPushText(
+          pushVehicle,
+          pushCustomer,
+          pushComplaint,
+          pushUpdatedBy
+        )
+        const bodyParts = [
+          `${vehicleName}${plate} · ${customerName}`,
+          pushService,
+          shortComplaint || null,
+          actor ? `Oleh: ${actor}` : null,
+        ].filter(Boolean)
+
+        await sendPushToAllSubscribers({
+          title: isNew ? `Pekerjaan Baru · ${code}` : `Pekerjaan Diperbarui · ${code}`,
+          body: bodyParts.join(' — '),
+          url: '/?tab=pekerjaan',
+          tag: `wo-${code}`,
+          sound: null,
+        })
+      } catch (pushErr) {
+        console.warn('[WebPush] Failed to broadcast new work order push:', pushErr)
+      }
+    })
 
     return NextResponse.json({ success: true, id, message: 'Work order saved to database.' })
   } catch (error: any) {
@@ -237,7 +244,7 @@ export async function PUT(req: Request) {
          labor_cost = $8,
          used_parts = $9,
          estimated_done = $10,
-         completed_at = CASE WHEN $11 AND completed_at IS NULL THEN NOW() ELSE completed_at END,
+         completed_at = CASE WHEN $11 THEN COALESCE(completed_at, NOW()) ELSE NULL END,
          created_at = $12,
          dp_amount = $13,
          dp_method = $14,
@@ -262,44 +269,49 @@ export async function PUT(req: Request) {
       ]
     )
 
-    // Broadcast system push notification to all registered devices on edit / status change
-    try {
-      const parsedVehicle = safeJsonParse(updatedVehicle)
-      const parsedCustomer = safeJsonParse(updatedCustomer)
-      const { vehicleName, plate, customerName, shortComplaint, actor } = buildWorkOrderPushText(
-        parsedVehicle,
-        parsedCustomer,
-        updatedComplaint,
-        updates.updatedBy
-      )
+    // Broadcast system push notification in background after sending DB update response
+    const woCode = current.code || id
+    const statusChanged = current.status !== updatedStatus
+    const prevStatus = current.status
+    const nextUpdatedBy = updates.updatedBy
 
-      const woCode = current.code || id
-      const statusChanged = current.status !== updatedStatus
-      let title = `Pekerjaan Diedit · ${woCode}`
-      if (statusChanged) {
-        if (updatedStatus === 'Dikerjakan') title = `Mulai Dikerjakan · ${woCode}`
-        else if (updatedStatus === 'Siap Diambil') title = `Siap Diambil · ${woCode}`
-        else if (updatedStatus === 'Selesai') title = `Pekerjaan Selesai · ${woCode}`
-        else title = `Status Diperbarui · ${woCode}`
+    after(async () => {
+      try {
+        const parsedVehicle = safeJsonParse(updatedVehicle)
+        const parsedCustomer = safeJsonParse(updatedCustomer)
+        const { vehicleName, plate, customerName, shortComplaint, actor } = buildWorkOrderPushText(
+          parsedVehicle,
+          parsedCustomer,
+          updatedComplaint,
+          nextUpdatedBy
+        )
+
+        let title = `Pekerjaan Diedit · ${woCode}`
+        if (statusChanged && prevStatus !== updatedStatus) {
+          if (updatedStatus === 'Dikerjakan') title = `Mulai Dikerjakan · ${woCode}`
+          else if (updatedStatus === 'Siap Diambil') title = `Siap Diambil · ${woCode}`
+          else if (updatedStatus === 'Selesai') title = `Pekerjaan Selesai · ${woCode}`
+          else title = `Status Diperbarui · ${woCode}`
+        }
+
+        const bodyParts = [
+          `${vehicleName}${plate} · ${customerName}`,
+          `Status: ${updatedStatus}`,
+          shortComplaint || null,
+          actor ? `Oleh: ${actor}` : null,
+        ].filter(Boolean)
+
+        await sendPushToAllSubscribers({
+          title,
+          body: bodyParts.join(' — '),
+          url: '/?tab=pekerjaan',
+          tag: `wo-${woCode}`,
+          sound: null,
+        })
+      } catch (pushErr) {
+        console.warn('[WebPush] Failed to broadcast work order update push:', pushErr)
       }
-
-      const bodyParts = [
-        `${vehicleName}${plate} · ${customerName}`,
-        `Status: ${updatedStatus}`,
-        shortComplaint || null,
-        actor ? `Oleh: ${actor}` : null,
-      ].filter(Boolean)
-
-      await sendPushToAllSubscribers({
-        title,
-        body: bodyParts.join(' — '),
-        url: '/?tab=pekerjaan',
-        tag: `wo-${woCode}`,
-        sound: null,
-      })
-    } catch (pushErr) {
-      console.warn('[WebPush] Failed to broadcast work order update push:', pushErr)
-    }
+    })
 
     return NextResponse.json({ success: true, message: 'Work order updated successfully.' })
   } catch (error: any) {

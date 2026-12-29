@@ -48,6 +48,7 @@ import {
   invoiceSubtotal,
   parseComplaintEntries,
   formatComplaintInline,
+  hasRealPlate,
   type Invoice,
   type PaymentStatus,
   type Voucher,
@@ -64,6 +65,7 @@ import {
 import { playCashInSound } from "@/lib/sound"
 import { printThermalReceipt } from "@/lib/print-receipt"
 import { parseInvoiceDate } from "@/lib/analytics"
+import { syncApi } from "@/lib/sync"
 import { SearchFilterBar, type SearchFilterOption } from "@/components/workshop/search-filter-bar"
 
 export type InvoiceFilter = "Belum Lunas" | "Belum Bayar" | "Sebagian" | "Jatuh Tempo" | "Lunas" | "Semua"
@@ -200,9 +202,11 @@ function ThermalReceipt({ invoice, isPrint = false }: { invoice: Invoice; isPrin
           Unit: {invoice.vehicle.brand} {invoice.vehicle.model}
           {invoice.vehicle.year ? ` ${invoice.vehicle.year}` : ""}
         </div>
-        <div className={cn("font-bold", isPrint ? "text-black" : "text-slate-900")}>
-          Plat: {invoice.vehicle.plate}
-        </div>
+        {hasRealPlate(invoice.vehicle.plate) && (
+          <div className={cn("font-bold", isPrint ? "text-black" : "text-slate-900")}>
+            Plat: {invoice.vehicle.plate}
+          </div>
+        )}
         {workOrderNoteItems.length > 0 && !isItemizedInInvoice && (
           <div className={cn("leading-snug", isPrint ? "text-black" : "text-slate-800")}>
             <span className="font-bold">Kerja:</span>{" "}
@@ -685,8 +689,15 @@ export function InvoicesScreen() {
     setInvoiceList((prev) => prev.map((item) => (item.id === inv.id ? updated : item)))
     if (active && active.id === inv.id) setActive(updated)
     if (payFor && payFor.id === inv.id) setPayFor(updated)
-    toast.success("Voucher Diterapkan!", `Potongan ${formatRupiah(disc)} berhasil dipotong dari invoice.`)
     setDiscountFor(null)
+    toast.success("Voucher Diterapkan!", `Potongan ${formatRupiah(disc)} berhasil dipotong dari invoice.`)
+
+    syncApi('/api/invoices', {
+      method: 'POST',
+      body: JSON.stringify(updated),
+    }).then((r) => {
+      if (!r.ok) toast.error("Gagal Menyimpan Diskon", r.error || "Voucher gagal tersimpan ke database.")
+    })
   }
 
   function handleApplyManualDiscount(inv: Invoice) {
@@ -719,21 +730,31 @@ export function InvoicesScreen() {
     setInvoiceList((prev) => prev.map((item) => (item.id === inv.id ? updated : item)))
     if (active && active.id === inv.id) setActive(updated)
     if (payFor && payFor.id === inv.id) setPayFor(updated)
-    toast.success("Diskon Diterapkan!", `Potongan ${formatRupiah(disc)} berhasil diberikan.`)
     setDiscountFor(null)
+    toast.success("Diskon Diterapkan!", `Potongan ${formatRupiah(disc)} berhasil diberikan.`)
+
+    syncApi('/api/invoices', {
+      method: 'POST',
+      body: JSON.stringify(updated),
+    }).then((r) => {
+      if (!r.ok) toast.error("Gagal Menyimpan Diskon", r.error || "Diskon gagal tersimpan ke database.")
+    })
   }
 
   function handleRemoveDiscount(invId: string) {
+    const existing = invoiceList.find((item) => item.id === invId)
+    const updatedInv: Invoice | null = existing
+      ? {
+          ...existing,
+          discountType: "none",
+          discountCode: undefined,
+          discountAmount: 0,
+        }
+      : null
+
     setInvoiceList((prev) =>
       prev.map((item) =>
-        item.id === invId
-          ? {
-              ...item,
-              discountType: "none",
-              discountCode: undefined,
-              discountAmount: 0,
-            }
-          : item
+        item.id === invId && updatedInv ? updatedInv : item
       )
     )
     if (active && active.id === invId) {
@@ -753,6 +774,15 @@ export function InvoicesScreen() {
       })
     }
     toast.info("Diskon Dihapus", "Potongan diskon telah dibatalkan.")
+
+    if (updatedInv) {
+      syncApi('/api/invoices', {
+        method: 'POST',
+        body: JSON.stringify(updatedInv),
+      }).then((r) => {
+        if (!r.ok) toast.error("Gagal Menyimpan Perubahan Diskon", r.error || "Pembatalan diskon gagal tersimpan ke database.")
+      })
+    }
   }
 
   // WhatsApp Sending State
@@ -1349,7 +1379,8 @@ export function InvoicesScreen() {
                   <div>
                     <p className="text-sm font-semibold">{active.customer.name}</p>
                     <p className="text-xs text-muted-foreground">
-                      {active.vehicle.brand} {active.vehicle.model} · {active.vehicle.plate}
+                      {[active.vehicle.brand, active.vehicle.model].filter(Boolean).join(" ").trim()}
+                      {hasRealPlate(active.vehicle.plate) ? ` · ${active.vehicle.plate}` : ""}
                     </p>
                   </div>
                   <PaymentStatusBadge status={active.status} />
@@ -1858,12 +1889,15 @@ export function InvoicesScreen() {
               )
             )
 
-            // Save updated invoice to PostgreSQL database
-            fetch('/api/invoices', {
+            // Save updated invoice to PostgreSQL database reliably
+            syncApi('/api/invoices', {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify(updatedInvoice),
-            }).catch((e) => console.error('Failed to save invoice to DB:', e))
+            }).then((r) => {
+              if (!r.ok) {
+                toast.error("Gagal Menyimpan Pembayaran ke Database", r.error || "Silakan periksa koneksi dan ulangi.")
+              }
+            })
 
             addNotification({
               type: "push",
@@ -1904,7 +1938,7 @@ export function InvoicesScreen() {
             }
             triggerPush()
 
-            // Otomatis sinkronisasi: update status Pekerjaan ke 'Selesai' (100%)
+            // Otomatis sinkronisasi: update status Pekerjaan ke 'Selesai' (100%) dengan menjaga data tanggal & DP
             if (payFor.workOrderCode) {
               const matchingWo = workOrders.find((w) => w.code === payFor.workOrderCode)
               if (matchingWo && matchingWo.status !== "Selesai") {
@@ -1920,6 +1954,10 @@ export function InvoicesScreen() {
                   laborCost: matchingWo.laborCost,
                   status: "Selesai",
                   usedParts: matchingWo.usedParts,
+                  createdAt: matchingWo.createdAt,
+                  hasDp: matchingWo.hasDp,
+                  dpAmount: matchingWo.dpAmount,
+                  dpMethod: matchingWo.dpMethod,
                 })
               }
             }

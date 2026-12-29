@@ -62,7 +62,7 @@ const emptyForm: WorkOrderInput = {
   customerPhone: "",
   brand: "",
   model: "",
-  plate: "",
+  plate: "-",
   service: "Servis",
   complaint: "",
   technician: "Owner",
@@ -94,12 +94,20 @@ function getCategoryBadgeCls(cat: ServiceType) {
 
 function fromWorkOrder(w: WorkOrder): WorkOrderInput {
   const dpAmount = w.dpAmount || 0
+  const combinedVehicle = [
+    w.vehicle.brand,
+    w.vehicle.model,
+    w.vehicle.plate && w.vehicle.plate.trim() !== "-" ? w.vehicle.plate : "",
+  ]
+    .map((s) => (s || "").trim())
+    .filter(Boolean)
+    .join(" ")
   return {
     customerName: w.customer.name,
     customerPhone: w.customer.phone || "",
-    plate: w.vehicle.plate,
-    brand: w.vehicle.brand,
-    model: w.vehicle.model,
+    plate: "-",
+    brand: combinedVehicle,
+    model: "",
     service: w.service,
     complaint: w.complaint,
     technician: w.technician,
@@ -125,7 +133,7 @@ interface WorkOrderFormModalProps {
   serviceRates?: ServiceRate[]
   parts?: Part[]
   activeJobsByTech?: Record<string, number>
-  onSave: (data: WorkOrderInput, editId?: string) => void
+  onSave: (data: WorkOrderInput, editId?: string) => Promise<boolean> | boolean | void
 }
 
 export const WorkOrderFormModal = React.memo(function WorkOrderFormModal({
@@ -142,6 +150,7 @@ export const WorkOrderFormModal = React.memo(function WorkOrderFormModal({
   const [complaintItems, setComplaintItems] = useState<ComplaintItem[]>([])
   const [complaintInput, setComplaintInput] = useState("")
   const [complaintPriceInput, setComplaintPriceInput] = useState<number>(0)
+  const [isSaving, setIsSaving] = useState(false)
   const complaintInputRef = useRef<HTMLInputElement>(null)
 
   // Full-Screen / Mobile Unified Catalog Picker State
@@ -167,6 +176,7 @@ export const WorkOrderFormModal = React.memo(function WorkOrderFormModal({
       }
       setComplaintInput("")
       setComplaintPriceInput(0)
+      setIsSaving(false)
       setCatalogPickerOpen(false)
       setPickerSearch("")
       setPickerCategory("all")
@@ -340,12 +350,13 @@ export const WorkOrderFormModal = React.memo(function WorkOrderFormModal({
     setForm((prev) => ({ ...prev, usedParts: current }))
   }
 
-  function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
-    if (!form.customerName.trim() || !form.brand.trim() || !form.plate.trim()) {
+    if (isSaving) return
+    if (!form.customerName.trim() || !form.brand.trim()) {
       toast.error(
         "Gagal Menyimpan",
-        "Mohon isi nama pelanggan, merk kendaraan, dan plat nomor."
+        "Mohon isi nama pelanggan dan nama kendaraan."
       )
       return
     }
@@ -361,14 +372,24 @@ export const WorkOrderFormModal = React.memo(function WorkOrderFormModal({
 
     const finalForm: WorkOrderInput = {
       ...form,
+      brand: form.brand.trim(),
+      model: "",
+      plate: form.plate?.trim() || "-",
       complaint: serializeComplaintEntries(finalComplaintList),
       laborCost: shouldAutoLabor ? pricedSum : form.laborCost,
       hasDp: Boolean(form.hasDp && (form.dpAmount || 0) > 0),
       dpAmount: form.hasDp ? (Number(form.dpAmount) || 0) : 0,
       dpMethod: form.hasDp && (form.dpAmount || 0) > 0 ? (form.dpMethod || "Tunai") : undefined,
     }
-    onSave(finalForm, editItem ? editItem.id : undefined)
-    onClose()
+    setIsSaving(true)
+    try {
+      const result = await onSave(finalForm, editItem ? editItem.id : undefined)
+      if (result !== false) {
+        onClose()
+      }
+    } finally {
+      setIsSaving(false)
+    }
   }
 
   return (
@@ -770,42 +791,17 @@ export const WorkOrderFormModal = React.memo(function WorkOrderFormModal({
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <label className={labelCls} htmlFor="modal-wo-brand">
-                Merek
-              </label>
-              <Input
-                id="modal-wo-brand"
-                value={form.brand}
-                onChange={(e) => setForm({ ...form, brand: e.target.value })}
-                placeholder="Honda"
-                required
-              />
-            </div>
-            <div>
-              <label className={labelCls} htmlFor="modal-wo-model">
-                Model
-              </label>
-              <Input
-                id="modal-wo-model"
-                value={form.model}
-                onChange={(e) => setForm({ ...form, model: e.target.value })}
-                placeholder="CBR250RR"
-              />
-            </div>
-            <div>
-              <label className={labelCls} htmlFor="modal-wo-plate">
-                Plat
-              </label>
-              <Input
-                id="modal-wo-plate"
-                value={form.plate}
-                onChange={(e) => setForm({ ...form, plate: e.target.value })}
-                placeholder="B 1234 XY"
-                required
-              />
-            </div>
+          <div>
+            <label className={labelCls} htmlFor="modal-wo-brand">
+              Kendaraan
+            </label>
+            <Input
+              id="modal-wo-brand"
+              value={form.brand}
+              onChange={(e) => setForm({ ...form, brand: e.target.value, model: "", plate: form.plate || "-" })}
+              placeholder="cth. Honda Vario 160 / RX King / Harley Davidson"
+              required
+            />
           </div>
 
           {/* Tanggal Masuk Kendaraan */}
@@ -1308,9 +1304,14 @@ export const WorkOrderFormModal = React.memo(function WorkOrderFormModal({
 
           <button
             type="submit"
-            className="w-full rounded-xl bg-brand-gradient py-3 text-sm font-semibold text-primary-foreground shadow-md shadow-primary/25 transition-transform active:scale-[0.99] cursor-pointer"
+            disabled={isSaving}
+            className="w-full rounded-xl bg-brand-gradient py-3 text-sm font-semibold text-primary-foreground shadow-md shadow-primary/25 transition-transform active:scale-[0.99] disabled:opacity-60 disabled:pointer-events-none cursor-pointer"
           >
-            {editItem ? "Simpan Perubahan" : "Simpan Kendaraan Masuk"}
+            {isSaving
+              ? "Menyimpan ke Database..."
+              : editItem
+              ? "Simpan Perubahan"
+              : "Simpan Kendaraan Masuk"}
           </button>
         </form>
       )}

@@ -15,7 +15,7 @@ import { WhatsAppIcon } from "@/components/workshop/whatsapp-icon"
 import { toast } from "@/components/workshop/toast"
 import { confirmModal } from "@/components/workshop/confirm-dialog"
 import { WorkOrderFormModal } from "@/components/workshop/work-order-form-modal"
-import { formatRupiah, workOrderTotal, invoiceTotal, parseComplaintEntries, type WorkStatus, type ServiceType, type WorkOrder, type Part, type Invoice } from "@/lib/data"
+import { formatRupiah, workOrderTotal, invoiceTotal, parseComplaintEntries, hasRealPlate, type WorkStatus, type ServiceType, type WorkOrder, type Part, type Invoice } from "@/lib/data"
 import { useWorkshop, type WorkOrderInput } from "@/lib/store"
 import { SearchFilterBar, type SearchFilterOption } from "@/components/workshop/search-filter-bar"
 
@@ -148,11 +148,13 @@ export function WorkOrdersScreen({ onNavigate }: WorkOrdersScreenProps = {}) {
       technician: w.technician || "Owner",
       status: "Dikerjakan",
     }
-    updateWorkOrder(w.id, updatedInput)
-    toast.success(
-      "Pekerjaan Dimulai!",
-      `${vehicleLabel}${plateInfo} status diubah ke Dikerjakan.`
-    )
+    const saved = await updateWorkOrder(w.id, updatedInput)
+    if (saved) {
+      toast.success(
+        "Pekerjaan Dimulai!",
+        `${vehicleLabel}${plateInfo} status diubah ke Dikerjakan.`
+      )
+    }
   }
 
   async function handleQuickComplete(w: WorkOrder) {
@@ -172,11 +174,13 @@ export function WorkOrdersScreen({ onNavigate }: WorkOrdersScreenProps = {}) {
       ...fromWorkOrder(w),
       status: "Siap Diambil",
     }
-    updateWorkOrder(w.id, updatedInput)
-    toast.success(
-      "Pengerjaan Selesai!",
-      `${vehicleLabel}${plateInfo} telah selesai dan siap diserahkan ke pelanggan.`
-    )
+    const saved = await updateWorkOrder(w.id, updatedInput)
+    if (saved) {
+      toast.success(
+        "Pengerjaan Selesai!",
+        `${vehicleLabel}${plateInfo} telah selesai dan siap diserahkan ke pelanggan.`
+      )
+    }
   }
 
   async function handleFinalComplete(w: WorkOrder) {
@@ -204,11 +208,13 @@ export function WorkOrdersScreen({ onNavigate }: WorkOrdersScreenProps = {}) {
       ...fromWorkOrder(w),
       status: "Selesai",
     }
-    updateWorkOrder(w.id, updatedInput)
-    toast.success(
-      "Pekerjaan Selesai (100%)",
-      `Unit ${vehicleLabel}${plateInfo} telah diserahkan (Pembayaran Lunas).`
-    )
+    const saved = await updateWorkOrder(w.id, updatedInput)
+    if (saved) {
+      toast.success(
+        "Pekerjaan Selesai (100%)",
+        `Unit ${vehicleLabel}${plateInfo} telah diserahkan (Pembayaran Lunas).`
+      )
+    }
   }
 
   const list = useMemo(() => {
@@ -278,7 +284,7 @@ export function WorkOrdersScreen({ onNavigate }: WorkOrdersScreenProps = {}) {
     setSheetOpen(true)
   }
 
-  function handleSaveOrder(input: WorkOrderInput, editId?: string) {
+  async function handleSaveOrder(input: WorkOrderInput, editId?: string): Promise<boolean> {
     if (editId) {
       if (input.status === "Selesai") {
         const matchingWo = workOrders.find((w) => w.id === editId)
@@ -288,14 +294,24 @@ export function WorkOrdersScreen({ onNavigate }: WorkOrdersScreenProps = {}) {
             "Pembayaran Belum Lunas!",
             "Pekerjaan tidak dapat diubah ke status Selesai sebelum tagihan dilunasi di kasir. Silakan pilih status 'Siap Diambil'."
           )
-          return
+          return false
         }
       }
-      updateWorkOrder(editId, input)
-      toast.success("Pekerjaan Diperbarui", `Data pekerjaan ${input.brand} ${input.model} (${input.plate}) berhasil disimpan.`)
+      const saved = await updateWorkOrder(editId, input)
+      const vehicleDesc = [input.brand, input.model].filter(Boolean).join(" ").trim()
+      const plateSuffix = hasRealPlate(input.plate) ? ` (${input.plate})` : ""
+      if (saved) {
+        toast.success("Pekerjaan Diperbarui", `Data pekerjaan ${vehicleDesc}${plateSuffix} tersimpan ke database.`)
+      }
+      return saved
     } else {
-      addWorkOrder(input)
-      toast.success("Pekerjaan Ditambahkan", `Kendaraan ${input.brand} ${input.model} (${input.plate}) berhasil didaftarkan.`)
+      const saved = await addWorkOrder(input)
+      const vehicleDesc = [input.brand, input.model].filter(Boolean).join(" ").trim()
+      const plateSuffix = hasRealPlate(input.plate) ? ` (${input.plate})` : ""
+      if (saved) {
+        toast.success("Pekerjaan Ditambahkan", `Kendaraan ${vehicleDesc}${plateSuffix} tersimpan ke database.`)
+      }
+      return saved
     }
   }
 
@@ -400,7 +416,7 @@ export function WorkOrdersScreen({ onNavigate }: WorkOrdersScreenProps = {}) {
                     <span className="shrink-0 text-xs font-medium text-muted-foreground">{w.code}</span>
                   </div>
                   <p className="truncate text-xs text-muted-foreground">
-                    {w.vehicle.plate} · {w.service}
+                    {hasRealPlate(w.vehicle.plate) ? `${w.vehicle.plate} · ${w.service}` : w.service}
                   </p>
                   <div className="mt-2 flex items-center gap-2 flex-wrap">
                     <WorkStatusBadge status={w.status} />
@@ -625,9 +641,11 @@ export function WorkOrdersScreen({ onNavigate }: WorkOrdersScreenProps = {}) {
                               icon: "trash",
                             })
                             if (ok) {
-                              deleteWorkOrder(w.id)
-                              if (openId === w.id) setOpenId(null)
-                              toast.success("Pekerjaan Dihapus", `Order ${w.code} (${w.vehicle.plate}) berhasil dihapus.`)
+                              const deleted = await deleteWorkOrder(w.id)
+                              if (deleted) {
+                                if (openId === w.id) setOpenId(null)
+                                toast.success("Pekerjaan Dihapus", `Order ${w.code} (${w.vehicle.plate}) berhasil dihapus.`)
+                              }
                             }
                           }}
                           className="flex items-center justify-center gap-1.5 rounded-xl border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-xs font-semibold text-destructive transition-all hover:-translate-y-0.5 hover:bg-destructive/15"
@@ -717,13 +735,21 @@ export function WorkOrdersScreen({ onNavigate }: WorkOrdersScreenProps = {}) {
                     {payValidation.wo.vehicle.brand} {payValidation.wo.vehicle.model}
                   </h3>
                   <p className="text-xs text-muted-foreground">
-                    {payValidation.wo.vehicle.plate} • {payValidation.wo.customer.name}
+                    {hasRealPlate(payValidation.wo.vehicle.plate)
+                      ? `${payValidation.wo.vehicle.plate} • ${payValidation.wo.customer.name}`
+                      : payValidation.wo.customer.name}
                   </p>
                 </div>
                 <div className="text-right">
-                  <span className="inline-flex items-center rounded-full bg-rose-500/15 border border-rose-500/30 px-2.5 py-0.5 text-[10px] font-bold text-rose-600 dark:text-rose-400">
-                    Belum Bayar
-                  </span>
+                  {payValidation.inv && payValidation.inv.paidAmount > 0 ? (
+                    <span className="inline-flex items-center rounded-full bg-amber-500/15 border border-amber-500/30 px-2.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-400">
+                      Sebagian (DP)
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center rounded-full bg-rose-500/15 border border-rose-500/30 px-2.5 py-0.5 text-[10px] font-bold text-rose-600 dark:text-rose-400">
+                      Belum Bayar
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -742,13 +768,27 @@ export function WorkOrdersScreen({ onNavigate }: WorkOrdersScreenProps = {}) {
                     </span>
                   </div>
                 )}
+                {payValidation.inv && payValidation.inv.paidAmount > 0 && (
+                  <div className="flex items-center justify-between text-amber-700 dark:text-amber-400">
+                    <span>Sudah Dibayar (DP):</span>
+                    <span className="font-semibold font-mono">
+                      - {formatRupiah(payValidation.inv.paidAmount)}
+                    </span>
+                  </div>
+                )}
                 <div className="border-t border-border/60 pt-2 flex items-center justify-between text-sm font-bold">
-                  <span className="text-foreground">Total Tagihan:</span>
+                  <span className="text-foreground">
+                    {payValidation.inv && payValidation.inv.paidAmount > 0 ? "Sisa Tagihan:" : "Total Tagihan:"}
+                  </span>
                   <span className="text-base font-extrabold text-primary font-mono">
                     {formatRupiah(
-                      payValidation.inv
-                        ? invoiceTotal(payValidation.inv)
-                        : workOrderTotal(payValidation.wo)
+                      Math.max(
+                        0,
+                        (payValidation.inv
+                          ? invoiceTotal(payValidation.inv)
+                          : workOrderTotal(payValidation.wo)) -
+                          (payValidation.inv?.paidAmount || 0)
+                      )
                     )}
                   </span>
                 </div>

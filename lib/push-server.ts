@@ -95,6 +95,7 @@ export async function sendPushToAllSubscribers(
     targets.map((sub) =>
       webpush.sendNotification(sub, notifPayload, {
         TTL: ttl,
+        timeout: 5000,
       })
     )
   )
