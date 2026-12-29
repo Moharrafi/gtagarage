@@ -6,7 +6,7 @@ import { BottomSheet } from "@/components/workshop/bottom-sheet"
 import { Input } from "@/components/ui/input"
 import { toast } from "@/components/workshop/toast"
 import { cn } from "@/lib/utils"
-import { formatRupiah } from "@/lib/data"
+import { formatRupiah, formatThousandsInput, parseDigitsInput, parseComplaintItems } from "@/lib/data"
 import type {
   WorkOrder,
   WorkStatus,
@@ -132,6 +132,9 @@ export const WorkOrderFormModal = React.memo(function WorkOrderFormModal({
   onSave,
 }: WorkOrderFormModalProps) {
   const [form, setForm] = useState<WorkOrderInput>(emptyForm)
+  const [complaintItems, setComplaintItems] = useState<string[]>([])
+  const [complaintInput, setComplaintInput] = useState("")
+  const complaintInputRef = useRef<HTMLInputElement>(null)
 
   // Full-Screen / Mobile Unified Catalog Picker State
   const [catalogPickerOpen, setCatalogPickerOpen] = useState(false)
@@ -143,6 +146,7 @@ export const WorkOrderFormModal = React.memo(function WorkOrderFormModal({
     if (open) {
       if (editItem) {
         setForm(fromWorkOrder(editItem))
+        setComplaintItems(parseComplaintItems(editItem.complaint))
       } else {
         setForm({
           ...emptyForm,
@@ -151,12 +155,26 @@ export const WorkOrderFormModal = React.memo(function WorkOrderFormModal({
           status: "Antrian",
           laborCost: 0,
         })
+        setComplaintItems([])
       }
+      setComplaintInput("")
       setCatalogPickerOpen(false)
       setPickerSearch("")
       setPickerCategory("all")
     }
   }, [open, editItem])
+
+  function addComplaintItem() {
+    const trimmed = complaintInput.trim()
+    if (!trimmed) return
+    setComplaintItems((prev) => [...prev, trimmed])
+    setComplaintInput("")
+    complaintInputRef.current?.focus()
+  }
+
+  function removeComplaintItem(index: number) {
+    setComplaintItems((prev) => prev.filter((_, i) => i !== index))
+  }
 
   const selectedRate = useMemo(() => {
     if (!serviceRates || serviceRates.length === 0) return null
@@ -282,8 +300,14 @@ export const WorkOrderFormModal = React.memo(function WorkOrderFormModal({
       )
       return
     }
+    const pendingComplaint = complaintInput.trim()
+    const finalComplaintList = pendingComplaint
+      ? [...complaintItems, pendingComplaint]
+      : complaintItems
+
     const finalForm: WorkOrderInput = {
       ...form,
+      complaint: finalComplaintList.join("\n"),
       hasDp: Boolean(form.hasDp && (form.dpAmount || 0) > 0),
       dpAmount: form.hasDp ? (Number(form.dpAmount) || 0) : 0,
       dpMethod: form.hasDp && (form.dpAmount || 0) > 0 ? (form.dpMethod || "Tunai") : undefined,
@@ -801,91 +825,111 @@ export const WorkOrderFormModal = React.memo(function WorkOrderFormModal({
             </div>
           </div>
 
-          <div>
-            <label className={labelCls} htmlFor="modal-wo-complaint">
-              Keluhan / Permintaan
-            </label>
-            <textarea
-              id="modal-wo-complaint"
-              value={form.complaint}
-              onChange={(e) => setForm({ ...form, complaint: e.target.value })}
-              placeholder="cth. Servis rutin + vapor blasting blok mesin"
-              rows={2}
-              className={cn(selectCls, "resize-none")}
-            />
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <label className={cn(labelCls, "mb-0")} htmlFor="modal-wo-complaint">
+                Keluhan / Permintaan
+              </label>
+              {complaintItems.length > 0 && (
+                <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-bold text-primary tabular-nums">
+                  {complaintItems.length} item
+                </span>
+              )}
+            </div>
+
+            <div className="flex gap-2">
+              <Input
+                ref={complaintInputRef}
+                id="modal-wo-complaint"
+                value={complaintInput}
+                onChange={(e) => setComplaintInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault()
+                    addComplaintItem()
+                  }
+                }}
+                placeholder="cth. Velg depan belakang, Bak kalter..."
+                className="flex-1 h-10 rounded-xl bg-card"
+              />
+              <button
+                type="button"
+                onClick={addComplaintItem}
+                disabled={!complaintInput.trim()}
+                className="inline-flex shrink-0 items-center justify-center gap-1 rounded-xl bg-primary px-3.5 h-10 text-xs font-semibold text-primary-foreground shadow-xs transition-all hover:bg-primary/90 active:scale-95 disabled:opacity-45 disabled:pointer-events-none cursor-pointer"
+              >
+                <Plus className="size-3.5" strokeWidth={2.6} />
+                <span>Tambah</span>
+              </button>
+            </div>
+
+            {complaintItems.length > 0 ? (
+              <ul className="space-y-1.5 rounded-xl border border-border/80 bg-muted/25 p-2">
+                {complaintItems.map((item, idx) => (
+                  <li
+                    key={`${item}-${idx}`}
+                    className="flex items-center gap-2.5 rounded-lg bg-card px-2.5 py-2 border border-border/60 shadow-2xs"
+                  >
+                    <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[10px] font-bold text-primary tabular-nums">
+                      {idx + 1}
+                    </span>
+                    <span className="flex-1 min-w-0 text-xs font-medium text-foreground break-words">
+                      {item}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => removeComplaintItem(idx)}
+                      aria-label={`Hapus item ${item}`}
+                      className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive transition-colors cursor-pointer"
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-[11px] text-muted-foreground">
+                Ketik satu item/part lalu tekan <strong className="font-semibold text-foreground/80">Enter</strong> atau klik <strong className="font-semibold text-foreground/80">Tambah</strong> untuk membuat daftar.
+              </p>
+            )}
           </div>
 
           {/* ================= INPUT BIAYA MANUAL & SUKU CADANG ================= */}
           <div className="space-y-3 rounded-2xl border border-border/80 bg-muted/20 p-4">
-            <div>
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-foreground flex items-center gap-1.5" htmlFor="modal-wo-labor">
-                  <span className="flex size-5 items-center justify-center rounded-md bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                    <Banknote className="size-3" />
-                  </span>
-                  <span>Biaya / Tarif Jasa (Rp)</span>
-                </label>
-                {form.laborCost > 0 && (
-                  <span className="rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 px-2.5 py-0.5 text-xs font-bold font-mono">
-                    {formatRupiah(form.laborCost)}
-                  </span>
-                )}
-              </div>
-              <p className="text-[11px] text-muted-foreground mt-0.5">
-                Masukkan tarif pekerjaan langsung secara manual oleh Owner
-              </p>
-            </div>
-
-            {/* Input Nominal Manual */}
-            <div className="relative">
-              <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-bold text-muted-foreground select-none">
-                Rp
-              </span>
-              <Input
-                id="modal-wo-labor"
-                type="number"
-                min={0}
-                step={5000}
-                value={form.laborCost === 0 ? "" : form.laborCost}
-                onChange={(e) => {
-                  const val = e.target.value === "" ? 0 : Math.max(0, Number(e.target.value))
-                  setForm({ ...form, laborCost: val })
-                }}
-                className="pl-11 pr-20 text-sm font-semibold h-11 rounded-xl bg-card border-input focus:ring-primary placeholder:text-muted-foreground"
-                placeholder="0 (masukkan harga manual)"
-              />
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-bold text-foreground flex items-center gap-1.5" htmlFor="modal-wo-labor">
+                <span className="flex size-5 items-center justify-center rounded-md bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                  <Banknote className="size-3" />
+                </span>
+                <span>Biaya Jasa (Rp)</span>
+              </label>
               {form.laborCost > 0 && (
                 <button
                   type="button"
                   onClick={() => setForm({ ...form, laborCost: 0 })}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-medium text-muted-foreground hover:text-destructive px-2 py-1 rounded-md hover:bg-muted transition-colors cursor-pointer"
+                  className="text-[11px] font-medium text-muted-foreground hover:text-destructive px-2 py-0.5 rounded-md hover:bg-muted transition-colors cursor-pointer"
                 >
                   Reset
                 </button>
               )}
             </div>
 
-            {/* Tombol Cepat Nominal */}
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-[10px] text-muted-foreground font-medium mr-0.5">Preset:</span>
-              {[50000, 100000, 150000, 200000, 250000, 350000, 500000].map((amt) => {
-                const isSelected = form.laborCost === amt
-                return (
-                  <button
-                    key={amt}
-                    type="button"
-                    onClick={() => setForm({ ...form, laborCost: amt })}
-                    className={cn(
-                      "rounded-lg px-2.5 py-1 text-[11px] font-medium transition-all cursor-pointer active:scale-95",
-                      isSelected
-                        ? "bg-primary text-primary-foreground font-bold shadow-xs ring-1 ring-primary"
-                        : "bg-card border border-border/70 text-muted-foreground hover:border-border hover:bg-muted hover:text-foreground"
-                    )}
-                  >
-                    {formatRupiah(amt).replace("Rp\u00a0", "").replace(",00", "")}
-                  </button>
-                )
-              })}
+            {/* Input Nominal Manual (Auto Format Titik) */}
+            <div className="relative">
+              <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-bold text-muted-foreground select-none">
+                Rp
+              </span>
+              <Input
+                id="modal-wo-labor"
+                type="text"
+                inputMode="numeric"
+                value={formatThousandsInput(form.laborCost)}
+                onChange={(e) => {
+                  setForm({ ...form, laborCost: parseDigitsInput(e.target.value) })
+                }}
+                className="pl-11 pr-4 text-base font-bold font-mono h-11 rounded-xl bg-card border-input focus:ring-primary placeholder:text-muted-foreground placeholder:font-sans placeholder:font-normal placeholder:text-sm"
+                placeholder="0"
+              />
             </div>
 
             {/* Optional Catalog / Spareparts Button & Selected List */}
@@ -1056,10 +1100,10 @@ export const WorkOrderFormModal = React.memo(function WorkOrderFormModal({
                       </span>
                       <Input
                         id="modal-wo-dp-amount"
-                        type="number"
-                        min={0}
-                        value={form.dpAmount || ""}
-                        onChange={(e) => setForm({ ...form, dpAmount: Math.max(0, Number(e.target.value)) })}
+                        type="text"
+                        inputMode="numeric"
+                        value={formatThousandsInput(form.dpAmount || 0)}
+                        onChange={(e) => setForm({ ...form, dpAmount: parseDigitsInput(e.target.value) })}
                         placeholder="0"
                         className="pl-9 font-mono font-semibold"
                         required={form.hasDp}

@@ -30,6 +30,7 @@ const WhatsAppModal = dynamic(
 import {
   formatRupiah,
   invoiceTotal,
+  formatComplaintInline,
 } from "@/lib/data"
 import { getDashboardStats } from "@/lib/analytics"
 import type { TabKey } from "@/components/workshop/bottom-nav"
@@ -401,7 +402,7 @@ export function DashboardScreen({ onNavigate }: { onNavigate: (t: TabKey) => voi
               {invoices.slice(0, 3).map((inv) => {
                 const matchedWo = workOrders.find((w) => w.code === inv.workOrderCode)
                 const vehicleName = `${inv.vehicle?.brand || ""} ${inv.vehicle?.model || ""}`.trim()
-                const complaint = matchedWo?.complaint?.trim()
+                const complaint = formatComplaintInline(matchedWo?.complaint)
                 return (
                   <div key={inv.id} className="flex items-center justify-between gap-3 p-3.5 hover:bg-muted/30 transition-colors">
                     <div className="min-w-0 flex-1">

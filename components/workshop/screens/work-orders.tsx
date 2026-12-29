@@ -15,7 +15,7 @@ import { WhatsAppIcon } from "@/components/workshop/whatsapp-icon"
 import { toast } from "@/components/workshop/toast"
 import { confirmModal } from "@/components/workshop/confirm-dialog"
 import { WorkOrderFormModal } from "@/components/workshop/work-order-form-modal"
-import { formatRupiah, workOrderTotal, invoiceTotal, type WorkStatus, type ServiceType, type WorkOrder, type Part, type Invoice } from "@/lib/data"
+import { formatRupiah, workOrderTotal, invoiceTotal, parseComplaintItems, type WorkStatus, type ServiceType, type WorkOrder, type Part, type Invoice } from "@/lib/data"
 import { useWorkshop, type WorkOrderInput } from "@/lib/store"
 import { SearchFilterBar, type SearchFilterOption } from "@/components/workshop/search-filter-bar"
 
@@ -483,7 +483,24 @@ export function WorkOrdersScreen({ onNavigate }: WorkOrdersScreenProps = {}) {
               >
                 <div className="overflow-hidden">
                   <div className="space-y-3 border-t border-border p-3.5">
-                    <p className="text-sm">{w.complaint}</p>
+                    {(() => {
+                      const items = parseComplaintItems(w.complaint)
+                      if (items.length <= 1) {
+                        return <p className="text-sm font-medium">{items[0] || w.complaint}</p>
+                      }
+                      return (
+                        <ul className="space-y-1.5 rounded-xl bg-muted/35 p-2.5 border border-border/60">
+                          {items.map((item, idx) => (
+                            <li key={`${item}-${idx}`} className="flex items-start gap-2 text-xs font-medium text-foreground">
+                              <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full bg-primary/15 text-[9px] font-bold text-primary tabular-nums">
+                                {idx + 1}
+                              </span>
+                              <span className="leading-snug">{item}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )
+                    })()}
 
                     <div className="grid grid-cols-2 gap-3 text-xs">
                       <div className="flex items-center gap-2 text-muted-foreground">

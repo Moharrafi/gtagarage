@@ -46,6 +46,8 @@ import {
   formatRupiah,
   invoiceTotal,
   invoiceSubtotal,
+  parseComplaintItems,
+  formatComplaintInline,
   type Invoice,
   type PaymentStatus,
   type Voucher,
@@ -126,6 +128,7 @@ function ThermalReceipt({ invoice, isPrint = false }: { invoice: Invoice; isPrin
   const workOrderNote = invoice.workOrderCode
     ? workOrders.find((w) => w.code === invoice.workOrderCode)?.complaint?.trim() || ""
     : ""
+  const workOrderNoteItems = parseComplaintItems(workOrderNote)
 
   const jasaItems = invoice.items.filter((it) => {
     const l = it.label.toLowerCase()
@@ -197,9 +200,18 @@ function ThermalReceipt({ invoice, isPrint = false }: { invoice: Invoice; isPrin
         <div className={cn("font-bold", isPrint ? "text-black" : "text-slate-900")}>
           Plat: {invoice.vehicle.plate}
         </div>
-        {workOrderNote && (
+        {workOrderNoteItems.length > 0 && (
           <div className={cn("leading-snug", isPrint ? "text-black" : "text-slate-800")}>
-            <span className="font-bold">Kerja:</span> {workOrderNote}
+            <span className="font-bold">Kerja:</span>{" "}
+            {workOrderNoteItems.length === 1 ? (
+              workOrderNoteItems[0]
+            ) : (
+              <div className="pl-2 space-y-0.5 mt-0.5">
+                {workOrderNoteItems.map((item, idx) => (
+                  <div key={`${item}-${idx}`}>• {item}</div>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -1238,7 +1250,7 @@ export function InvoicesScreen() {
         ) : (
           list.map((inv) => {
             const vehicleName = `${inv.vehicle?.brand || ""} ${inv.vehicle?.model || ""}`.trim()
-            const note = inv.workOrderCode ? workOrderNoteByCode.get(inv.workOrderCode) || "" : ""
+            const note = inv.workOrderCode ? formatComplaintInline(workOrderNoteByCode.get(inv.workOrderCode)) : ""
             return (
               <Card key={inv.id} className="gap-0 p-0">
                 <button
@@ -1343,16 +1355,32 @@ export function InvoicesScreen() {
                     <span>Ref. Pekerjaan</span>
                     <span className="font-medium text-foreground">{active.workOrderCode}</span>
                   </div>
-                  {active.workOrderCode && workOrderNoteByCode.get(active.workOrderCode) && (
-                    <div className="mt-2 pt-2 border-t border-border/70">
-                      <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                        Keterangan Pengerjaan
-                      </p>
-                      <p className="mt-0.5 text-xs font-semibold text-foreground leading-relaxed">
-                        {workOrderNoteByCode.get(active.workOrderCode)}
-                      </p>
-                    </div>
-                  )}
+                  {active.workOrderCode && workOrderNoteByCode.get(active.workOrderCode) && (() => {
+                    const noteItems = parseComplaintItems(workOrderNoteByCode.get(active.workOrderCode))
+                    return (
+                      <div className="mt-2 pt-2 border-t border-border/70">
+                        <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                          Keterangan Pengerjaan
+                        </p>
+                        {noteItems.length <= 1 ? (
+                          <p className="mt-0.5 text-xs font-semibold text-foreground leading-relaxed">
+                            {noteItems[0]}
+                          </p>
+                        ) : (
+                          <ul className="mt-1 space-y-1">
+                            {noteItems.map((item, idx) => (
+                              <li key={`${item}-${idx}`} className="flex items-start gap-2 text-xs font-semibold text-foreground">
+                                <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full bg-primary/15 text-[9px] font-bold text-primary tabular-nums">
+                                  {idx + 1}
+                                </span>
+                                <span className="leading-snug">{item}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    )
+                  })()}
                 </div>
 
                 <ul className="space-y-2">

@@ -1,6 +1,6 @@
 import type { Invoice, InvoiceItem } from "./data"
 import type { WorkshopProfile } from "./store"
-import { invoiceSubtotal, invoiceTotal } from "./data"
+import { invoiceSubtotal, invoiceTotal, parseComplaintItems } from "./data"
 
 function formatNumber(val: number): string {
   return new Intl.NumberFormat("id-ID").format(Math.round(val))
@@ -9,14 +9,14 @@ function formatNumber(val: number): string {
 export function calculateReceiptHeightMm(
   invoice: Invoice,
   paperWidth: "58mm" | "80mm" = "80mm",
-  hasComplaint = false
+  complaintLines = 0
 ): number {
   const is58 = paperWidth === "58mm"
   const factor = is58 ? 1.25 : 1.0
 
   let h = 32 // Header (Brand, slogan, address, phone)
   h += 28 // Meta info (No, date, time, customer, vehicle, plate)
-  if (hasComplaint) h += 7 * factor
+  if (complaintLines > 0) h += (3 + complaintLines * 4.5) * factor
 
   const jasaItems = invoice.items.filter((it) => {
     const l = it.label.toLowerCase()
@@ -74,8 +74,8 @@ export function generateThermalReceiptHtml(
   options: { paperWidth?: "58mm" | "80mm"; complaint?: string } = {}
 ): string {
   const paperWidth = options.paperWidth || "80mm"
-  const complaint = options.complaint?.trim() || ""
-  const estimatedHeightMm = calculateReceiptHeightMm(invoice, paperWidth, Boolean(complaint))
+  const complaintItems = parseComplaintItems(options.complaint)
+  const estimatedHeightMm = calculateReceiptHeightMm(invoice, paperWidth, complaintItems.length)
   const contentWidth = paperWidth === "58mm" ? "52mm" : "74mm"
 
   const subtotal = invoiceSubtotal(invoice)
@@ -277,11 +277,23 @@ export function generateThermalReceiptHtml(
         <span class="font-bold">${escapeHtml(invoice.vehicle?.plate || "-")}</span>
       </div>
       ${
-        complaint
+        complaintItems.length === 1
           ? `
       <div class="row" style="align-items: flex-start; gap: 6px; margin-top: 2px;">
         <span style="flex-shrink: 0;">Kerja:</span>
-        <span class="font-bold" style="text-align: right; word-break: break-word;">${escapeHtml(complaint)}</span>
+        <span class="font-bold" style="text-align: right; word-break: break-word;">${escapeHtml(complaintItems[0])}</span>
+      </div>
+      `
+          : complaintItems.length > 1
+          ? `
+      <div style="margin-top: 3px;">
+        <div>Kerja:</div>
+        ${complaintItems
+          .map(
+            (item) =>
+              `<div class="font-bold" style="padding-left: 8px; word-break: break-word;">• ${escapeHtml(item)}</div>`
+          )
+          .join("")}
       </div>
       `
           : ""

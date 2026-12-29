@@ -425,6 +425,31 @@ export function formatCompact(value: number): string {
   }).format(value)
 }
 
+export function formatThousandsInput(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return ""
+  return new Intl.NumberFormat("id-ID", {
+    maximumFractionDigits: 0,
+  }).format(Math.round(value))
+}
+
+export function parseDigitsInput(raw: string): number {
+  const digits = raw.replace(/\D/g, "")
+  if (!digits) return 0
+  return Number.parseInt(digits, 10) || 0
+}
+
+export function parseComplaintItems(text?: string | null): string[] {
+  if (!text) return []
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^\s*(?:[-•*]|\d+[.)])\s+/, "").trim())
+    .filter(Boolean)
+}
+
+export function formatComplaintInline(text?: string | null): string {
+  return parseComplaintItems(text).join(", ")
+}
+
 export function invoiceSubtotal(inv: Invoice): number {
   return inv.items.reduce((sum, it) => sum + it.qty * it.price, 0)
 }
